@@ -24,6 +24,24 @@ export function decoder(onMessage){
     }
   };
 }
+// A completed Chrome operation must not leave a 22-second timer running.
+// Those orphan timers create unnecessary callbacks and retained closures on
+// busy native hosts, even when each operation finishes immediately.
+export async function awaitNativeChromeReply(messages,id,timeoutMs=22_000) {
+  let timer;
+  try {
+    return await Promise.race([
+      new Promise(resolve=>messages.set(id,resolve)),
+      new Promise(resolve=>{
+        timer=setTimeout(()=>resolve({id,ok:false,error:"NATIVE_EXTENSION_TIMEOUT"}),timeoutMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+    messages.delete(id);
+  }
+}
+
 function configArg(name){const i=process.argv.indexOf(name);return i>=0?process.argv[i+1]:null;}
 async function main(){
   const configFile=configArg("--config");
@@ -73,11 +91,7 @@ async function main(){
       const task=answer.request;
       if(task){
         send({type:"command",...task});
-        let response=await Promise.race([
-          new Promise(resolve=>messages.set(task.id,resolve)),
-          sleep(22000).then(()=>({id:task.id,ok:false,error:"NATIVE_EXTENSION_TIMEOUT"})),
-        ]);
-        messages.delete(task.id);
+        const response=await awaitNativeChromeReply(messages,task.id);
         await receiptAcks.get(task.id);
         receiptAcks.delete(task.id);
         await req("/v1/native/result",response);

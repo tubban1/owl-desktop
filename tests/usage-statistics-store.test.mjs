@@ -21,6 +21,36 @@ const event = (id, phase, status = "running", day = "2026-10-08", tool = "execut
     payload:"secret=NEVER STORE"}
 });
 
+describe("bounded usage statistics checkpoint", () => {
+  it("keeps all historical counters while trimming 100k legacy replay IDs", () => {
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),"owl-usage-100k-"));
+    folders.push(dir);
+    const file=path.join(dir,"stats.json");
+    const seed={
+      version:1,startedAt:"2026-11-01T00:00:00Z",
+      days:{"2026-11-01":{
+        calls:12345,successes:12000,errors:345,
+        durationMs:999999,timedCalls:12345,tools:{execute_command:{calls:12345,errors:345}}
+      }},
+      seen:Array.from({length:100000},(_,i)=>"opaque-ID-"+i+":response"),
+    };
+    fs.writeFileSync(file,JSON.stringify(seed));
+    const before=fs.statSync(file).size;
+    const store=new UsageStatisticsStore({file,schedule:()=>1});
+    expect(store.seen.size).toBe(4096);
+    expect(store.ingest(event("current","request","running","2026-11-29"))).toBe(true);
+    store.flush();
+    const after=fs.statSync(file).size;
+    const saved=JSON.parse(fs.readFileSync(file,"utf8"));
+    expect(after).toBeLessThan(before/8);
+    expect(saved.seen).toHaveLength(4096);
+    expect(saved.days["2026-11-01"].calls).toBe(12345);
+    expect(saved.days["2026-11-01"].errors).toBe(345);
+    const replay=new UsageStatisticsStore({file,schedule:()=>1});
+    expect(replay.ingest(event("current","request","running","2026-11-29"))).toBe(false);
+  });
+});
+
 describe("Durable usage statistics", () => {
   it("counts one call for each request, deduplicates replay and tracks outcomes", () => {
     const {store} = make();
