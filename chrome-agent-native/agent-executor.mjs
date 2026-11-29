@@ -1,4 +1,5 @@
-import {discoverFileInputs,verifyFileInput,readFileInputSelection} from "./file-inputs.mjs";
+import {discoverFileInputs,verifyFileInput,readFileInputSelection,
+  awaitAgentUploadUiReceipt} from "./file-inputs.mjs";
 // CDP accepts both POSIX and Windows drive-absolute file paths. The Native
 // Host supplies these paths only after owner/root/origin authorization.
 export function isNativeAbsoluteStagePath(value) {
@@ -584,13 +585,15 @@ export function createNativeAgentExecutor(chrome,storage){
         check.fileNames.every((n,i)=>n===files[i].filename);
       let siteUiObserved=false;
       if(!selected){
-        const latest=await chrome.tabs.get(tabId);
-        if(urlOrigin(latest.url)!==expectedOrigin)throw Error("UPLOAD_ORIGIN_CHANGED");
-        const observed=await Promise.all(files.map(f=>
-          inject(tabId,detectPageReceipt,[f.filename,expectedOrigin])));
-        if(!observed.every(r=>r?.observed===true))
+        siteUiObserved=await awaitAgentUploadUiReceipt(async()=>{
+          const latest=await chrome.tabs.get(tabId);
+          if(urlOrigin(latest.url)!==expectedOrigin)throw Error("UPLOAD_ORIGIN_CHANGED");
+          const observed=await Promise.all(files.map(f=>
+            inject(tabId,detectPageReceipt,[f.filename,expectedOrigin])));
+          return observed.every(r=>r?.observed===true);
+        });
+        if(!siteUiObserved)
           throw Error("UPLOAD_INPUT_OR_UI_CONFIRMATION_MISSING");
-        siteUiObserved=true;
       }
       return {pageId:tabId,selected:true,selectedCount:files.length,
         selectedFileNames:files.map(f=>f.filename),siteUiObserved,
