@@ -10,7 +10,7 @@ import {createAgentDownloadWorkflow,detectPageReceipt} from "./download-workflow
 import {inspectP2Capabilities} from "./p2-capabilities.mjs";
 import {pastePlainText,dragDropWithinPage} from "./p2-interactions.mjs";
 import {locateAgentFileDropZone,checkAgentFileDropZone} from "./file-drop-zone.mjs";
-import {prepareAgentRichEditor,checkAgentRichEditor} from "./rich-editor.mjs";
+import {prepareAgentRichEditor,checkAgentRichEditor,awaitVerifiedAgentRichEditorCommit} from "./rich-editor.mjs";
 import {locateVirtualCursorTarget,readVirtualCursorReceipt,showVirtualCursor,hideVirtualCursor} from "./virtual-cursor.mjs";
 import {executeFormAction} from "./form-controls.mjs";
 import {selectTrustedAgentOption} from "./trusted-select.mjs";
@@ -709,9 +709,8 @@ export function createNativeAgentExecutor(chrome,storage){
       try{
         await chrome.debugger.sendCommand(target,"Input.insertText",{text:args.value});
       }finally{await chrome.debugger.detach(target).catch(()=>{});}
-      const check=await inject(tabId,checkAgentRichEditor,[args.uid,origin,args.value]);
-      if(check?.error)throw Error(check.error);
-      if(!check?.domVerified)throw Error("EDITOR_FRAMEWORK_UPDATE_NOT_CONFIRMED");
+      await awaitVerifiedAgentRichEditorCommit(()=>
+        inject(tabId,checkAgentRichEditor,[args.uid,origin,args.value]));
       return {pageId:tabId,edited:true,uid:args.uid,length:args.value.length,
         domVerified:true,websitePersisted:false,systemKeyboardUsed:false,
         inputMethod:"chromium_trusted_text"};
