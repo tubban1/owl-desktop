@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 // Stores only counters and opaque interaction IDs. No prompts, payloads or credentials.
-const MAX_DEDUPE = 100_000;
+// The host replays at most 400 recent events and the local activity queue
+// holds 200. Keeping 4096 durable IDs allows restart replay without keeping
+// 100,000 IDs (6.4 MiB) in every full-file checkpoint.
+const MAX_DEDUPE = 4_096;
 const freshDay = () => ({ calls: 0, successes: 0, errors: 0, workstreamOpens: 0, completedWorkstreams: 0, reconnects: 0, sessionOpens: 0, idleReclaimed: 0, capEvictions: 0, unknownReclaimed: 0, ownerSuperseded: 0, errorCodes: {}, durationMs: 0, timedCalls: 0, serviceDurationMs: 0, serviceTimedCalls: 0, intentionalWaitMs: 0, externalFallbacks: 0, fallbackReasons: {}, tools: {} });
 const validDay = (at) => {
   const ms = Date.parse(at ?? "");
