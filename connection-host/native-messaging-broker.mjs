@@ -15,7 +15,7 @@ function json(res,code,value) {
 }
 export async function startNativeMessagingBroker({
   port=8795,configPath,token=randomBytes(32).toString("hex"),
-  deadlineMs=25_000
+  deadlineMs=25_000, now=()=>Date.now()
 }={}) {
   if(!configPath)throw new Error("NATIVE_HOST_CONFIG_PATH_REQUIRED");
   const outstanding=new Map(),queue=[];
@@ -25,11 +25,18 @@ export async function startNativeMessagingBroker({
   // never responds to commands. Reset when the broker restarts.
   const counts={dispatched:0,acknowledged:0,accepted:0,failed:0,timedOut:0};
   let lastDispatchedAt=0,lastResultAt=0;
+  // Native Host polls only when it is not executing a Chrome command.
+  // Its absence of polls during an ACKed in-flight request is not evidence
+  // that the extension disconnected. Stop extending this proof at deadline.
+  const isConnected = () => now()-lastConnectedAt<8000 ||
+    [...outstanding.values()].some(p=>
+      p.acked===true && Number.isFinite(p.dispatchedAt) &&
+      now()-p.dispatchedAt>=0 && now()-p.dispatchedAt<deadlineMs);
   async function request(owner,op,args={}) {
     if(closed)throw new Error("NATIVE_HOST_SHUTDOWN");
     if(!owner||typeof owner!=="string"||owner.length>240)throw new Error("NATIVE_OWNER_REQUIRED");
     if(queue.length+outstanding.size>=MAX_QUEUE)throw new Error("NATIVE_QUEUE_FULL");
-    if(Date.now()-lastConnectedAt>8000)throw new Error("NATIVE_EXTENSION_NOT_CONNECTED: Install/enable OWL LAB Agent Browser extension and native messaging host.");
+    if(!isConnected())throw new Error("NATIVE_EXTENSION_NOT_CONNECTED: Install/enable OWL LAB Agent Browser extension and native messaging host.");
     const id=randomUUID();
     return await new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{
@@ -62,9 +69,14 @@ export async function startNativeMessagingBroker({
       try{data=JSON.parse(Buffer.concat(chunks).toString("utf8")||"{}");}
       catch{json(res,400,{error:"INVALID_JSON"});return;}
       if(req.url==="/v1/native/poll"){
-        lastConnectedAt=Date.now();
+        lastConnectedAt=now();
         const next=queue.shift()||null;
-        if(next){counts.dispatched++;lastDispatchedAt=Date.now();}
+        if(next){
+          counts.dispatched++;
+          lastDispatchedAt=now();
+          const pending=outstanding.get(next.id);
+          if(pending)pending.dispatchedAt=lastDispatchedAt;
+        }
         json(res,200,{request:next});
         return;
       }
@@ -80,7 +92,7 @@ export async function startNativeMessagingBroker({
         if(!pending){json(res,404,{error:"UNKNOWN_REQUEST"});return;}
         outstanding.delete(data.id);
         clearTimeout(pending.timer);
-        lastResultAt=Date.now();
+        lastResultAt=now();
         if(data.ok===true && data.result && JSON.stringify(data.result).length<=MAX_BODY){
           counts.accepted++;
           pending.resolve(data.result);
@@ -107,14 +119,14 @@ export async function startNativeMessagingBroker({
   return {
     port:actualPort,configPath,request,
     status(){return {
-      connected:Date.now()-lastConnectedAt<8000,
+      connected:isConnected(),
       transport:"chrome-native-messaging",
       waiting:queue.length,
       inFlight:outstanding.size,
       host:"127.0.0.1",
-      diagnostics:{...counts,lastPollAgeMs:lastConnectedAt?Date.now()-lastConnectedAt:null,
-        lastDispatchedAgeMs:lastDispatchedAt?Date.now()-lastDispatchedAt:null,
-        lastResultAgeMs:lastResultAt?Date.now()-lastResultAt:null},
+      diagnostics:{...counts,lastPollAgeMs:lastConnectedAt?now()-lastConnectedAt:null,
+        lastDispatchedAgeMs:lastDispatchedAt?now()-lastDispatchedAt:null,
+        lastResultAgeMs:lastResultAt?now()-lastResultAt:null},
     };},
     async close(){
       closed=true;
