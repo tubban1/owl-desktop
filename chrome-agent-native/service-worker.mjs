@@ -1,6 +1,19 @@
 import {createNativeAgentExecutor} from "./agent-executor.mjs";
 import {withNativeCommandDeadline} from "./command-watchdog.mjs";
-const executor=createNativeAgentExecutor(chrome,chrome.storage.session);
+import {extensionBuildIdentity} from "./build-identity.generated.mjs";
+import {attestExtensionBuild} from "./build-attestation.mjs";
+// Resolves once per worker launch; an outdated build stamp cannot impersonate
+// the actual extension files, even when the visible manifest version matches.
+const sourceAttestation=attestExtensionBuild(
+  extensionBuildIdentity,chrome.runtime.getManifest().version,
+  async file=>{
+    const response=await fetch(chrome.runtime.getURL(file),{cache:"no-store"});
+    if(!response.ok)throw Error("EXTENSION_SOURCE_MISSING");
+    return await response.arrayBuffer();
+  }
+);
+const executor=createNativeAgentExecutor(chrome,chrome.storage.session,
+  extensionBuildIdentity,sourceAttestation);
 const HOST="ai.owl.lab.agent";
 let port=null;
 let serial=Promise.resolve();
@@ -83,7 +96,17 @@ chrome.downloads?.onCreated?.addListener(item=>
 chrome.downloads?.onChanged?.addListener(change=>
   executor.downloadChanged(change).catch(()=>{}));
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
-  if(msg?.type==="status"){reply({connected:!!port,lastError});return;}
-  if(msg?.type==="connect"){connect();reply({connected:!!port,lastError});return;}
+  if(msg?.type==="status"||msg?.type==="connect"){
+    if(msg.type==="connect")connect();
+    void sourceAttestation.then(verified=>{
+      const version=chrome.runtime.getManifest().version;
+      reply({connected:!!port,lastError,version,
+        build:verified?extensionBuildIdentity:null,
+        buildVerified:verified});
+    }).catch(()=>reply({connected:!!port,lastError,
+      version:chrome.runtime.getManifest().version,
+      build:null,buildVerified:false}));
+    return true; // Required for asynchronous Chrome message response.
+  }
 });
 connect();

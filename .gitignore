@@ -8,3 +8,6 @@ build/icon.icns
 
 # Downloaded Node runtime archives are a local build cache
 /build/download-cache/
+
+# Generated, commit-bound Chrome extension identity (created before packaging/reload).
+/chrome-agent-native/build-identity.generated.mjs

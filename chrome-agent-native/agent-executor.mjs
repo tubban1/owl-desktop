@@ -45,7 +45,7 @@ const authPopupUrl=url=>{
       (u.searchParams.has("client_id")&&(u.searchParams.has("redirect_uri")||u.searchParams.has("response_type")));
   }catch{return false;}
 };
-export function createNativeAgentExecutor(chrome,storage){
+export function createNativeAgentExecutor(chrome,storage,buildIdentity=null,sourceAttestation=null){
   const downloads=createAgentDownloadWorkflow(chrome,storage);
   const instanceId=globalThis.crypto?.randomUUID?.()||
     ("agent-worker-"+Date.now()+"-"+Math.random().toString(36).slice(2));
@@ -343,10 +343,15 @@ export function createNativeAgentExecutor(chrome,storage){
     if(typeof owner!=="string"||owner.length<2||owner.length>240)throw Error("NATIVE_OWNER_INVALID");
     if(op==="extension_info"){
       await restoreAfterReload();
+      const version=chrome.runtime?.getManifest?.().version||"unknown";
+      const buildVerified=!!sourceAttestation && await sourceAttestation &&
+        buildIdentity?.version===version &&
+        /^[a-f0-9]{40}$/.test(buildIdentity.commit||"") &&
+        /^[a-f0-9]{64}$/.test(buildIdentity.fingerprint||"");
       return {
-      instanceId,version:chrome.runtime?.getManifest?.().version||"unknown",
-      selfReloadProtocol:1,source:"owl-native-chrome",canSelfReload:true,
-      features:{trustedTextInsert:true,lazyTextActivation:true,readonlyFieldInspection:true}};
+        instanceId,version,build:buildVerified?buildIdentity:null,
+        buildVerified, selfReloadProtocol:1,source:"owl-native-chrome",canSelfReload:true,
+        features:{trustedTextInsert:true,lazyTextActivation:true,readonlyFieldInspection:true}};
     }
     if(op==="extension_prepare_reload"){
       if(!persistent)throw Error("EXTENSION_PERSISTENT_CHECKPOINT_UNAVAILABLE");

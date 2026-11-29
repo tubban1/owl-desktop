@@ -7,7 +7,7 @@ import {fileURLToPath} from "node:url";
 
 export const EXTENSION_ID="dolpahioegolmcedoebnmebbgfpoiace";
 const ASSETS=[
-  "manifest.json","service-worker.mjs","agent-executor.mjs",
+  "manifest.json","build-identity.generated.mjs","service-worker.mjs","agent-executor.mjs",
   "download-workflow.mjs","p2-capabilities.mjs","p2-interactions.mjs",
   "file-inputs.mjs","file-drop-zone.mjs","rich-editor.mjs","virtual-cursor.mjs",
   "form-controls.mjs","trusted-text-field.mjs","popup.html","popup.mjs",
