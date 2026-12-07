@@ -18,7 +18,7 @@ export function isModernMcpRequest(req){
 }
 export function createModernMcpAdapter(options={}){
   const old=createOwlMcpServer(options);
-  // One source of truth: 151 old handlers, descriptions, permissions and schemas.
+  // One source of truth: existing registered handlers, descriptions, permissions and schemas.
   // The SDK v1 registry is internal; pin the SDK and gate its shape in CI.
   const entries=Object.entries(old._registeredTools??{});
   if(entries.length===0)throw new Error('OWL_MODERN_TOOL_REGISTRY_EMPTY');

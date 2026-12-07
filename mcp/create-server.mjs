@@ -455,6 +455,7 @@ const WORKSTREAM_META_TOOLS = new Set([
   "workstream_open",
   "workstream_progress",
   "workstream_status",
+  "workstream_observe",
   "workstream_complete",
   "planner_checkpoint",
   "planner_checkpoint_status",
@@ -472,7 +473,7 @@ const WORKSTREAM_RECOVERY_READ_TOOLS = new Set([
   "get_audit_log","router_catalog","list_directory","read_file","read_document","file_info",
   "search_files","read_multiple_files","list_directory_tree","git_status",
   "git_diff","git_log","list_processes","get_process_output","task_list",
-  "task_status","orchestration_snapshot","remote_task_status","device_list",
+  "task_status","orchestration_snapshot","workstream_observe","remote_task_status","device_list",
   "device_commands","agent_requests_status","agent_requests_list",
   "browser_list_tabs","browser_snapshot","desktop_frontmost_app",
 ]);
@@ -860,6 +861,9 @@ function tool(server, name, description, schema, annotations, handler) {
         status: "running",
         payload: requestTelemetry.preview,
       });
+      const endObservation = !WORKSTREAM_META_TOOLS.has(name)
+        ? context.plannerContinuation?.observation?.begin(context.runtimeSessionId,name)
+        : undefined;
       try {
         requireProgressBoundary(context, name, args);
         // Agent execution authority comes from the connected OWL Runtime's
@@ -988,6 +992,8 @@ function tool(server, name, description, schema, annotations, handler) {
           },
         );
         return fail(error);
+      } finally {
+        endObservation?.();
       }
     },
   );
@@ -3784,6 +3790,29 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
         handoff_id,
         context.runtimeSessionId,
       );
+    },
+  );
+
+  tool(
+    server,
+    "workstream_observe",
+    "Read redacted local workstream observations only for an explicitly granted observer. Returns non-executable observation references and bounded recent MCP activity, never other owners' binding IDs, arguments or results. Does not grant execution authority or imply cross-device coverage.",
+    {
+      observation_ref: z.string().regex(/^observe:[0-9a-f]{64}$/).optional(),
+      status: z.enum(["active","waiting_runtime","waiting_user","waiting_external","completed","archived"]).optional(),
+      client_kind: z.enum(["chatgpt","worker","cloud","desktop","agent","mcp"]).optional(),
+      active_only: z.boolean().optional(),
+      updated_after: z.string().datetime().optional(),
+      cursor: z.string().max(300).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    },
+    {title:"Observe Granted Workstreams",readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+    (args) => {
+      const context=currentMcpRequestContext();
+      const observation=context.plannerContinuation?.observation;
+      if (!context.ownerStable || !observation)
+        throw Object.assign(new Error("OBSERVATION_NOT_AUTHORIZED"),{code:"OBSERVATION_NOT_AUTHORIZED"});
+      return observation.query(context.runtimeSessionId,args,new Set(Object.keys(server._registeredTools)));
     },
   );
 
