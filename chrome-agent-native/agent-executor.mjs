@@ -330,6 +330,13 @@ export function createNativeAgentExecutor(chrome,storage){
       return {pageId:tabId,selected:true,foregroundUnchanged:true};
     }
     if(op==="status")return {ready:true,transport:"native-messaging"};
+    // Completed downloads belong to the workstream even if its tab closes.
+    // Auth is the immutable owner association, never a global download scan.
+    if(op==="download_status")return downloads.state(owner,args.downloadId);
+    if(op==="download_cancel")return downloads.cancel(owner,args.downloadId);
+    if(op==="download_list")return downloads.list(owner);
+    if(op==="download_artifact")
+      return downloads.state(owner,args.downloadId,{includePath:true});
     if(op==="close_tab"&&!Number.isInteger(args.pageId))throw Error("AGENT_TAB_ID_REQUIRED");
     const {state,tab,tabId}=await current(owner,op==="close_tab"?
       {tabId:args.pageId,allowOriginChanged:true}:{});
@@ -337,14 +344,6 @@ export function createNativeAgentExecutor(chrome,storage){
       if(typeof args.linkUid!=="string"||args.linkUid.length>120)
         throw Error("DOWNLOAD_LINK_UID_INVALID");
       return downloads.start(owner,tab,args,inject);
-    }
-    if(op==="download_status")return downloads.state(owner,args.downloadId);
-    if(op==="download_cancel")return downloads.cancel(owner,args.downloadId);
-    if(op==="download_list")return downloads.list(owner);
-    if(op==="download_artifact"){
-      // Only the trusted local Host consumes localPath; never return this
-      // operation as an Agent-facing MCP tool.
-      return downloads.state(owner,args.downloadId,{includePath:true});
     }
     if(op==="form_controls"){
       const origin=urlOrigin(tab.url);
@@ -592,9 +591,17 @@ export function createNativeAgentExecutor(chrome,storage){
       // actual OS cursor; browser input goes to this tab only.
       const target={tabId};
       let attached=false,fileChooserIntercepted=false,focusEmulated=false;
-      const onEvent=(source,method)=>{
-        if(source.tabId===tabId&&method==="Page.fileChooserOpened")
-          fileChooserIntercepted=true;
+      let trustedClickArmed=false;
+      const nativeDownloadProofs=[];
+      const onEvent=(source,method,params)=>{
+        if(source.tabId!==tabId)return;
+        if(method==="Page.fileChooserOpened")fileChooserIntercepted=true;
+        if(method==="Page.downloadWillBegin"&&trustedClickArmed){
+          // The tab-scoped debugger, not the global Chrome download history,
+          // proves this download originated during our trusted click.
+          nativeDownloadProofs.push(downloads.noteTrustedPageDownload(
+            owner,tabId,origin,params).catch(()=>{}));
+        }
       };
       if(click)chrome.debugger.onEvent.addListener(onEvent);
       let dispatched=false;
@@ -628,16 +635,23 @@ export function createNativeAgentExecutor(chrome,storage){
           if(repeat?.error||!repeat?.valid||
              Math.abs(repeat.x-zone.x)>3||Math.abs(repeat.y-zone.y)>3)
             throw Error(repeat?.error||"CURSOR_TARGET_MOVED");
+          trustedClickArmed=true;
           await chrome.debugger.sendCommand(target,"Input.dispatchMouseEvent",{
             type:"mousePressed",x:zone.x,y:zone.y,button:"left",clickCount:1});
           await chrome.debugger.sendCommand(target,"Input.dispatchMouseEvent",{
             type:"mouseReleased",x:zone.x,y:zone.y,button:"left",clickCount:1});
-          await new Promise(resolve=>setTimeout(resolve,100));
+          // App-generated ZIPs may be assembled asynchronously after the
+          // website button is clicked. Keep this tab-scoped observer briefly
+          // attached for download/export controls, without delaying all clicks.
+          await new Promise(resolve=>setTimeout(resolve,zone.downloadIntent?1500:100));
+          trustedClickArmed=false;
+          await Promise.allSettled(nativeDownloadProofs);
           if(fileChooserIntercepted)
             throw Error("CURSOR_NATIVE_PICKER_INTERCEPTED_USE_FILE_INPUT_TOOL");
         }
         dispatched=true;
       }finally{
+        trustedClickArmed=false;
         if(focusEmulated)
           await chrome.debugger.sendCommand(target,
             "Emulation.setFocusEmulationEnabled",{enabled:false}).catch(()=>{});
@@ -796,11 +810,13 @@ export function createNativeAgentExecutor(chrome,storage){
       delete state.owned[tabId];
       if(state.selected[owner]===tabId)delete state.selected[owner];
       await save(state);
+      await downloads.forgetTab(tabId);
       return {pageId:tabId,closed:!adopted,released:true,tabPreserved:adopted};
     }
     throw Error("NATIVE_ACTION_NOT_ALLOWED");
   }
   async function tabRemoved(tabId){
+    await downloads.forgetTab(tabId);
     const state=await read();
     if(!state.owned[tabId])return;
     const owner=state.owned[tabId].owner;
@@ -808,5 +824,6 @@ export function createNativeAgentExecutor(chrome,storage){
     if(state.selected[owner]===tabId)delete state.selected[owner];
     await save(state);
   }
-  return {run,tabRemoved};
+  return {run,tabRemoved,downloadCreated:downloads.onChromeDownloadCreated,
+    downloadChanged:downloads.onChromeDownloadChanged};
 }
