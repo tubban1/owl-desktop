@@ -93,8 +93,8 @@ export class DesktopStore {
       ? [...new Set(
           settings.allowedDirectories
             .filter((value) => typeof value === "string")
-            .map((value) => path.resolve(value))
-            .filter((value) => fs.existsSync(value)),
+            .filter((value) => path.isAbsolute(value) && !value.includes(",") && !value.includes("\0") && value.trim()===value)
+            .map((value) => path.resolve(value)),
         )]
       : standardFolders;
     settings.windowsGuiMode=normalizeWindowsGuiMode(settings.windowsGuiMode);

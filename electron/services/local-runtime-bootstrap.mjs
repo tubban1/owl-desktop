@@ -443,12 +443,11 @@ export class LocalRuntimeBootstrap {
           .filter(Boolean)
       : [];
     const allowedDirectories =
-      Array.isArray(settings.allowedDirectories) &&
-      settings.allowedDirectories.length > 0
+      Array.isArray(settings.allowedDirectories)
         ? settings.allowedDirectories
-            .filter((value) => typeof value === "string")
+            .filter((value) => typeof value === "string" && path.isAbsolute(value) &&
+              !value.includes(",") && !value.includes("\0") && value.trim()===value)
             .map((value) => path.resolve(value))
-            .filter((value) => fs.existsSync(value))
         : standardRoots;
     env.set("OWL_WAKE_NAME", wakeName);
     if (wakeAliases.length > 0) env.set("OWL_ALIASES", wakeAliases.join(","));

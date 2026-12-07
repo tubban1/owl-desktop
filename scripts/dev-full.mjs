@@ -71,12 +71,6 @@ const standardUserFolders = [
   path.join(os.homedir(), "Documents"),
   path.join(os.homedir(), "Downloads"),
 ].filter((candidate) => fs.existsSync(candidate));
-const userAllowedDirectories = Array.isArray(desktopUserSettings.allowedDirectories)
-  ? desktopUserSettings.allowedDirectories
-      .filter((value) => typeof value === "string")
-      .map((value) => path.resolve(value))
-      .filter((value) => fs.existsSync(value))
-  : standardUserFolders;
 const userWakeName =
   typeof desktopUserSettings.wakeName === "string" &&
   desktopUserSettings.wakeName.trim()
@@ -210,9 +204,11 @@ if (!fs.existsSync(runtimeNpmCli)) {
   throw new Error(`npm CLI not found beside selected DEV Node: ${runtimeNpmCli}`);
 }
 const devPath = `${path.dirname(runtimeNode)}:${process.env.PATH ?? ""}`;
-const devAllowedDirectories =
-  process.env.ALLOWED_DIRECTORIES?.trim() ||
-  [...new Set([...userAllowedDirectories, desktopRoot, runtimeRoot])].join(",");
+const permissionPolicyInputs={
+  settingsFile:desktopSettingsFile,userDataRoot:desktopUserDataRoot,
+  requiredRoots:[desktopRoot,runtimeRoot],defaultRoots:standardUserFolders,
+  directoryOverride:process.env.ALLOWED_DIRECTORIES??""
+};
 
 if (
   !Number.isInteger(runtimeDevPort) ||
@@ -523,17 +519,15 @@ try {
     `[dev:full] DEV Node: ${selectedNode.info.version} ${selectedNode.info.arch}`,
   );
   console.log(`[dev:full] Wake name: ${userWakeName}`);
-  console.log(
-    `[dev:full] Allowed DEV workspaces: ${devAllowedDirectories}`,
-  );
+
   const runtimeWatch = process.env.OWL_RUNTIME_DEV_WATCH === "true";
   console.log(
     `[dev:full] starting OWL Runtime DEV on isolated port ${runtimeDevPort} (${runtimeWatch ? "watch" : "stable-source"})...`,
   );
   // Permission updates are scoped to the isolated DEV Runtime. Production
   // ~/.owl/runtime.env and the production Runtime PID remain untouched.
-  let activePermissionPolicy=buildDevRuntimePermissionPolicy({
-    settingsFile:desktopSettingsFile,userDataRoot:desktopUserDataRoot});
+  let activePermissionPolicy=buildDevRuntimePermissionPolicy(permissionPolicyInputs);
+  console.log(`[dev:full] Allowed DEV workspaces: ${activePermissionPolicy.env.ALLOWED_DIRECTORIES}`);
   const runtimePermissionEnv={...activePermissionPolicy.env};
   const runtimeSpawnEnv={
     PATH:devPath,PORT:String(runtimeDevPort),OWL_RUNTIME_MODE:"development",
@@ -541,7 +535,7 @@ try {
     OWL_RUNTIME_REQUIRE_SIGNED_LEASE:enforceCloudAccess?"true":"false",
     OWL_RUNTIME_LEASE_PUBLIC_KEY_FILE:runtimeLeasePublicKeyFile,
     OWL_STATE_ROOT:runtimeStateRoot,OWL_WAKE_NAME:userWakeName,
-    OWL_ALIASES:userWakeAliases.join(","),ALLOWED_DIRECTORIES:devAllowedDirectories,
+    OWL_ALIASES:userWakeAliases.join(","),
     ALLOW_WRITE:process.env.ALLOW_WRITE||"true",
     ALLOW_BROWSER:process.env.ALLOW_BROWSER||"true",
     ALLOW_GUI:process.env.ALLOW_GUI||"true",...runtimePermissionEnv
@@ -567,8 +561,7 @@ try {
   const reloadRuntimePermissions=()=>{
     if(childSupervisor.shuttingDown)return;
     let next;
-    try{next=buildDevRuntimePermissionPolicy({
-      settingsFile:desktopSettingsFile,userDataRoot:desktopUserDataRoot});}
+    try{next=buildDevRuntimePermissionPolicy(permissionPolicyInputs);}
     catch(error){console.error("[dev:full] Permission reload rejected:",String(error));return;}
     if(next.digest===activePermissionPolicy.digest&&
        next.reviewReady===activePermissionPolicy.reviewReady)return;

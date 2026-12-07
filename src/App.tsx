@@ -510,7 +510,7 @@ export default function App() {
       "allowedDirectories" in patch;
     setNotice(
       runtimePreferenceChanged && env?.isPackaged === false && env?.platform !== "win32"
-        ? "Saved · restart dev:full to apply Runtime preferences"
+        ? "Saved · Runtime is synchronizing permissions; verify below"
         : "Settings saved · verify active Runtime permissions below",
     );
     window.setTimeout(() => setNotice(""), 2400);

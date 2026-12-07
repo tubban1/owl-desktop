@@ -1,7 +1,10 @@
 import {useEffect,useState} from "react";
 
 type EffectiveRoots={state:"loading"|"verified"|"unavailable";roots:string[];write:boolean;delete:boolean;reason?:string};
-const normal=(value:string)=>value.replace(/[\\/]+/g,"\\").replace(/\\+$/,"").toLowerCase();
+// macOS may use a case-sensitive volume; do not claim a case-folded grant.
+const normal=(value:string)=>/^[a-z]:[\\/]|^\\\\/i.test(value)
+ ?value.replace(/[\\/]+/g,"/").replace(/\/+$/,"").toLowerCase()
+ :value.replace(/\/+$/,"")||"/";
 export function EffectiveFolderAccess({saved}:{saved:string[]}){
  const [data,setData]=useState<EffectiveRoots>({state:"loading",roots:[],write:false,delete:false});
  const [revision,setRevision]=useState(0);
@@ -9,7 +12,7 @@ export function EffectiveFolderAccess({saved}:{saved:string[]}){
  useEffect(()=>{
   let alive=true;
   setData({state:"loading",roots:[],write:false,delete:false});
-  void window.owlDesktop.skillSnapshot().then(snapshot=>{
+  const verify=()=>void window.owlDesktop.skillSnapshot().then(snapshot=>{
    const provider=snapshot.providers.find(p=>p.id==="filesystem");
    const details=provider?.details as Record<string,unknown>|undefined;
    const roots=details?.allowedDirectories;
@@ -19,7 +22,9 @@ export function EffectiveFolderAccess({saved}:{saved:string[]}){
       write:details?.write===true,delete:details?.delete===true});
    }else setData({state:"unavailable",roots:[],write:false,delete:false,reason:"No verifiable Runtime filesystem provider"});
   }).catch(()=>{if(alive)setData({state:"unavailable",roots:[],write:false,delete:false,reason:"Runtime query failed"});});
-  return ()=>{alive=false};
+  verify();
+  const timer=window.setInterval(verify,2500);
+  return ()=>{alive=false;window.clearInterval(timer)};
  },[fingerprint,revision]);
  return <div className="panel-help">
   <div className="setting-row">
@@ -34,10 +39,10 @@ export function EffectiveFolderAccess({saved}:{saved:string[]}){
     <div className="allowed-folder-list">
      {saved.map(folder=>{
       const allowed=data.roots.some(root=>normal(root)===normal(folder)||
-        normal(folder).startsWith(normal(root)+"\\"));
+        normal(folder).startsWith(normal(root)==="/" ? "/" : normal(root)+"/"));
       // Active status is determined only from the connected Runtime.
       return <div key={folder} className="allowed-folder-row">
-       <code>{folder}</code>
+       <code title={folder} style={{overflowWrap:"anywhere",whiteSpace:"normal",flex:"1 1 50%"}}>{folder}</code>
        <strong>{allowed?"ACTIVE · Runtime root authorized":"NOT ACTIVE · Runtime has no matching grant"}</strong>
       </div>;
      })}
