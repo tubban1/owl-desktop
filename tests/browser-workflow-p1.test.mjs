@@ -30,7 +30,8 @@ function fakeChrome(){
     downloads:{
       download:async args=>{calls.push(["download",args]);return 812;},
       search:async({id})=>[{id,filename:"/Users/test/Downloads/OWL LAB/report.pdf",
-        state:downloadState,bytesReceived:downloadState==="complete"?60:8,totalBytes:60}],
+        state:downloadState,exists:downloadState==="complete",danger:"safe",
+        bytesReceived:downloadState==="complete"?60:8,totalBytes:60}],
       cancel:async id=>{calls.push(["cancel",id]);downloadState="interrupted";}
     }
   };
@@ -50,7 +51,7 @@ describe("OWL browser P1 downloads",()=>{
      saveAs:false,filename:"OWL LAB/report.pdf",conflictAction:"uniquify"
    });
    expect((await x.run({owner:"agent-A",op:"download_list"})).downloads).toHaveLength(1);
-   await expect(x.run({owner:"agent-B",op:"download_status",args:{downloadId:812}})).rejects.toThrow("AGENT_TAB_NOT_OWNED");
+   await expect(x.run({owner:"agent-B",op:"download_status",args:{downloadId:812}})).rejects.toThrow("DOWNLOAD_NOT_OWNED_OR_EXPIRED");
    expect((await x.run({owner:"agent-A",op:"download_status",args:{downloadId:812}})).completed).toBe(false);
    f.setState("complete");
    const completed=await x.run({owner:"agent-A",op:"download_status",args:{downloadId:812}});

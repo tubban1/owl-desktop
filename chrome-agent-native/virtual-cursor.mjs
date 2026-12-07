@@ -163,7 +163,8 @@ export function locateVirtualCursorTarget(uid,expectedOrigin,mode="move"){
         return {error:"CURSOR_ACTION_REQUIRES_HUMAN"};
     }else return {error:"CURSOR_UNSUPPORTED_CONTROL"};
   }
-  return {valid:true,x,y,uid,origin:location.origin,tag:el.tagName.toLowerCase()};
+  return {valid:true,x,y,uid,origin:location.origin,tag:el.tagName.toLowerCase(),
+    downloadIntent:mode==="click"&&/(?:download|export|下载|导出)/i.test(label)};
 }
 export function showVirtualCursor(x,y,mode="move"){
   let host=document.querySelector('[data-owl-lab-agent-cursor-host="true"]');

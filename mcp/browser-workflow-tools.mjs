@@ -63,12 +63,12 @@ export function registerBrowserWorkflowTools({tool,server,z,trustedUserChrome}) 
     {title:"Download in Agent Browser",readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true},
     async({link_uid,request_id})=>{const{bridge,owner}=trustedUserChrome();return bridge.downloadStart(owner,link_uid,request_id);});
   tool(server,"browser_agent_download_status",
-    "Read only this Agent's Chrome download state, bytes and basename; absolute local path is not returned.",
+    "Read only this workstream's download state, bytes, safe basename and Chrome-reported file existence; no absolute local path. Completed does not prove a Host-visible file.",
     {download_id:z.number().int().nonnegative()},
     {title:"Check Agent Download",readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
     async({download_id})=>{const{bridge,owner}=trustedUserChrome();return bridge.downloadStatus(owner,download_id);});
   tool(server,"browser_agent_download_list",
-    "List only downloads started by this Agent Session, never the user's unrelated Chrome downloads.",
+    "List this workstream's started downloads and native downloads proven by a trusted Agent-tab Chromium download event; never unrelated Chrome downloads. Includes state, file existence and no absolute paths.",
     {},{title:"Agent Download List",readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
     async()=>{const{bridge,owner}=trustedUserChrome();return bridge.downloadList(owner);});
   tool(server,"browser_agent_download_cancel",
@@ -77,7 +77,7 @@ export function registerBrowserWorkflowTools({tool,server,z,trustedUserChrome}) 
     {title:"Cancel Agent Download",readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
     async({download_id})=>{const{bridge,owner}=trustedUserChrome();return bridge.downloadCancel(owner,download_id);});
   tool(server,"browser_agent_prepare_download",
-    "Prepare a completed Agent-owned download for upload to the current Agent tab. Source directory and destination site must be on the Host's approved allowlists. Returns short-lived file ticket, not raw file path.",
+    "Prepare a completed Chrome-present workstream download for upload to the current Agent tab. Host independently verifies file through approved local roots and creates an owner/origin-bound ticket. Returns no raw file path.",
     {download_id:z.number().int().nonnegative()},
     {title:"Prepare Download for Upload",readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
     async({download_id})=>{const{bridge,owner}=trustedUserChrome();return bridge.prepareDownload(owner,download_id);});
