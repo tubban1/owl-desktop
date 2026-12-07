@@ -73,7 +73,9 @@ chrome.runtime.onInstalled.addListener(()=>connect());
 chrome.runtime.onStartup.addListener(()=>connect());
 chrome.alarms.create("owlNativeReconnect",{periodInMinutes:1});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==="owlNativeReconnect")connect();});
-chrome.tabs.onRemoved.addListener(id=>executor.tabRemoved(id).catch(()=>{}));
+chrome.tabs.onRemoved.addListener(id=>{
+  serial=serial.then(()=>executor.tabRemoved(id)).catch(()=>{});
+});
 // Only downloads proven by the trusted tab-scoped Page.downloadWillBegin
 // event are attributed. Unrelated human and extension downloads remain hidden.
 chrome.downloads?.onCreated?.addListener(item=>

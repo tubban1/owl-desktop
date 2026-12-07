@@ -62,7 +62,8 @@
     "dev:full:status": "node scripts/dev-full-control.mjs status",
     "dev:full:stop": "node scripts/dev-full-control.mjs stop",
     "verify:windows:dev": "node scripts/windows/verify-dev-qa.mjs",
-    "verify:agent-browser-parity": "node scripts/verify-agent-browser-parity.mjs"
+    "verify:agent-browser-parity": "node scripts/verify-agent-browser-parity.mjs",
+    "verify:agent-browser-stability-live": "node scripts/verify-native-browser-stability-live.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.31.0",

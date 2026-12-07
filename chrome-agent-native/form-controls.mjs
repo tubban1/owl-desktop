@@ -14,7 +14,9 @@ export function executeFormAction(mode,args={}){
       }
       return null;
     };
-    return walk(document);
+    const el=walk(document);
+    const observed=globalThis[Symbol.for("owl.native.cursor.identity")]?.observed;
+    return observed&&observed.get(id)!==el?null:el;
   };
   const safe=(el)=>{
     if(!el||el.disabled||el.readOnly)return false;
@@ -37,7 +39,8 @@ export function executeFormAction(mode,args={}){
         if(el.matches("input,select,textarea")){
           const id=el.getAttribute("data-owl-agent-control");
           const type=(el.getAttribute("type")||el.tagName).toLowerCase();
-          if(id&&safe(el)&&["radio","checkbox","number","text","email","tel","textarea"].includes(type))
+          const observed=globalThis[Symbol.for("owl.native.cursor.identity")]?.observed;
+          if(id&&(!observed||observed.get(id)===el)&&safe(el)&&["radio","checkbox","number","text","email","tel","textarea"].includes(type))
             rows.push({uid:id,type,name:el.name||"",label:labeled(el),
               checked:["radio","checkbox"].includes(type)?!!el.checked:undefined,
               value:["radio","number"].includes(type)?String(el.value).slice(0,120):undefined,
