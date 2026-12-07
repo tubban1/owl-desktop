@@ -68,6 +68,46 @@ describe("DEV Runtime permissions are target-scoped and fail closed",()=>{
    expect(policy.env.OWL_APPROVAL_ACTIONS).toBe("__none__");
   }finally{fs.rmSync(f.root,{recursive:true,force:true});}
  });
+ it("reconciles additions and revocations without losing disconnected volume selections",()=>{
+  const f=fixture();
+  try{
+   const a=path.join(f.root,"a"),b=path.join(f.root,"offline-volume");
+   fs.mkdirSync(a);
+   const options={settingsFile:f.settings,userDataRoot:f.data,requiredRoots:[f.data]};
+   const save=allowedDirectories=>fs.writeFileSync(f.settings,JSON.stringify({
+    runtimePermissionModes:f.modes,allowedDirectories
+   }));
+   save([a]);
+   const before=buildDevRuntimePermissionPolicy(options);
+   expect(before.env.ALLOWED_DIRECTORIES.split(",")).toEqual([a,f.data]);
+   save([a,b,b]);
+   const added=buildDevRuntimePermissionPolicy(options);
+   expect(added.digest).not.toBe(before.digest);
+   expect(added.env.ALLOWED_DIRECTORIES.split(",")).toEqual([a,b,f.data]);
+   fs.mkdirSync(b);
+   expect(buildDevRuntimePermissionPolicy(options).digest).toBe(added.digest);
+   fs.rmdirSync(b);
+   expect(buildDevRuntimePermissionPolicy(options).digest).toBe(added.digest);
+   save([]);
+   const revoked=buildDevRuntimePermissionPolicy(options);
+   expect(revoked.digest).not.toBe(added.digest);
+   expect(revoked.env.ALLOWED_DIRECTORIES).toBe(f.data);
+  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+ });
+ it("never broadens an explicit launch ceiling or silently splits path names",()=>{
+  const f=fixture();
+  try{
+   const a=path.join(f.root,"a"),outside=path.join(f.root,"outside");
+   fs.writeFileSync(f.settings,JSON.stringify({runtimePermissionModes:f.modes,
+    allowedDirectories:[a,outside,path.join(a,"bad,name"),"relative"]}));
+   const policy=buildDevRuntimePermissionPolicy({settingsFile:f.settings,userDataRoot:f.data,
+    directoryOverride:a});
+   expect(policy.env.ALLOWED_DIRECTORIES).toBe(a);
+   fs.writeFileSync(f.settings,JSON.stringify({runtimePermissionModes:f.modes,allowedDirectories:[]}));
+   expect(buildDevRuntimePermissionPolicy({settingsFile:f.settings,userDataRoot:f.data,
+    directoryOverride:a,defaultRoots:[a]}).env.ALLOWED_DIRECTORIES).toBe("");
+  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+ });
  it("does not write keys to status and rejects insecure files",()=>{
   const f=fixture();
   try{
