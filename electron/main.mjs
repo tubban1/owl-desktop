@@ -1668,6 +1668,7 @@ async function startMcp() {
       providerOperations:providerOperations(),
         peerRecovery,
       userChromeBridge: windowsDevBrowser?.bridge ?? null,
+      browserSessionKeyFile:path.join(app.getPath("userData"),"native-chrome","browser-session.key"),
       plannerContinuation: plannerContinuationStore,
       onEvent(level, message, meta) {
         record(level, "mcp", message, meta);

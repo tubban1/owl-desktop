@@ -181,7 +181,7 @@ describe("intercepted upload chooser",()=>{
     await agent.run({owner:OWNER,op:"open",args:{url:URL}});
     await expect(agent.run({owner:"foreign-owner",op:"upload_picker",args:{
       pageId:91,targetUid:"owl-agent-8",origin:ORIGIN,files:video}}))
-      .rejects.toThrow("AGENT_TAB_NOT_OWNED");
+      .rejects.toThrow("AGENT_TAB_NOT_SELECTED");
     await expect(agent.run({owner:OWNER,op:"upload_picker",args:{
       pageId:91,targetUid:"owl-agent-8",origin:ORIGIN,files:video}}))
       .rejects.toThrow("UPLOAD_CHOOSER_INPUT_NOT_VERIFIED");

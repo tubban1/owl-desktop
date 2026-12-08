@@ -162,6 +162,7 @@ const userChromeBridge = nativeChromeBroker
   : null;
 const mcpServer = await startOwlMcpHttpServer({
   userChromeBridge,
+  browserSessionKeyFile:path.join(userDataRoot,"native-chrome","browser-session.key"),
   port: mcpPort,
   runtimeBaseUrl,
   runtimeToken,

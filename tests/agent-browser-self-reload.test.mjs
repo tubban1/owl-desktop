@@ -56,7 +56,7 @@ describe("Native Chrome self-reload session recovery",()=>{
    expect(f.local.state().owlNativeReloadCheckpoint).toBeUndefined();
    expect((await second.run({owner:"different-agent",op:"tabs"})).tabs).toHaveLength(0);
    await expect(second.run({owner:"different-agent",op:"snapshot"}))
-     .rejects.toThrow("AGENT_TAB_NOT_OWNED");
+     .rejects.toThrow("AGENT_TAB_NOT_SELECTED");
  });
  it("never restores expired grants or pages closed while reloading",async()=>{
    const f=chromeFixture(),first=createNativeAgentExecutor(f.chrome,f.session);

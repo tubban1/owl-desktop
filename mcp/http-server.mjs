@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { RuntimeHttpClient } from "../electron/runtime-http-client.mjs";
 import { createOwlMcpServer } from "./create-server.mjs";
 import { resolveOwnerIdentity } from "./owner-identity.mjs";
+import { createBrowserSessionAuthority } from "./browser-owner-session.mjs";
 import { withMcpRequestContext } from "./request-context.mjs";
 import { createCallTimingJournal, safeTraceId } from "./call-timing-journal.mjs";
 import { summarizeMcpCallMetrics } from "./call-metrics.mjs";
@@ -29,6 +30,7 @@ export async function startOwlMcpHttpServer({
   plannerContinuation,
   fileDelivery = null,
   userChromeBridge = null,
+  browserSessionKeyFile,
   onEvent = () => {},
   sessionIdleTtlMs = 30 * 60_000,
   ownerSupersedeGraceMs = 60_000,
@@ -43,6 +45,7 @@ export async function startOwlMcpHttpServer({
 
   const app = express();
   const sessions = new Map();
+  const browserSessionAuthority = createBrowserSessionAuthority({keyFile:browserSessionKeyFile});
   const otaAdmission = createOtaAdmissionFence();
   let modernActiveToolRequests=0;
   const modernAdapter=createModernMcpAdapter({fileDelivery,userChromeBridge,mailService,providerOperations,peerRecovery});
@@ -333,7 +336,7 @@ export async function startOwlMcpHttpServer({
         ?`owl-modern:${identity.runtimeSessionId}:${key}`
         :`owl-modern:${randomUUID()}`;
       const signal=new AbortController(); // Not tied to the upstream connection.
-      const context={runtimeBaseUrl,runtimeToken,runtimeSessionId:identity.runtimeSessionId,
+      const context={runtimeBaseUrl,runtimeToken,browserSessionAuthority,runtimeSessionId:identity.runtimeSessionId,
         ownerStable:identity.stable,ownerSource:identity.source,
         clientKind:identity.clientKind??null,clientLabel:identity.clientLabel??null,
         transportSessionId,runtimeRequestId,traceId,
@@ -506,6 +509,7 @@ export async function startOwlMcpHttpServer({
           {
             runtimeBaseUrl,
             runtimeToken,
+            browserSessionAuthority,
             runtimeSessionId: identity.runtimeSessionId,
             ownerStable: identity.stable,
             ownerSource: identity.source,
