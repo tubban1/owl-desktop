@@ -112,8 +112,11 @@ describe("buildMcpInteractionFeed", () => {
     expect(feed[0]).toMatchObject({
       id: "req_stale",
       status: "interrupted",
-      durationMs: 30_000,
-      errorCode: "MCP_INTERACTION_INTERRUPTED",
+      durationMs: null,
+      completedAt: null,
+      pairing: "request-only",
+      outcomeUncertain: true,
+      errorCode: "MCP_RESPONSE_NOT_OBSERVED",
     });
   });
 });

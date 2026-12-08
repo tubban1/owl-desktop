@@ -96,7 +96,7 @@ describe("MCP continuity compatibility skill", () => {
     await chatA.callTool({
       name: "planner_checkpoint",
       arguments: {
-        workstream_id: workstreamId,
+        workstream_id: opened.workstream_token,
         goal: "Finish OWL LAB continuity compatibility",
         phase: "cached catalog E2E",
         summary: "Dedicated handoff tools exist, but the planner catalog may be stale.",
@@ -107,7 +107,7 @@ describe("MCP continuity compatibility skill", () => {
     const prepared = jsonText(await chatA.callTool({
       name: "conversation_handoff_prepare",
       arguments: {
-        workstream_id: workstreamId,
+        workstream_id: opened.workstream_token,
         project: "OWL LAB",
         reason: "manual",
       },
@@ -146,7 +146,7 @@ describe("MCP continuity compatibility skill", () => {
       name: "skill_run",
       arguments: {
         skill: "owl.continuity.resume",
-        args: { handoff_id: handoffId },
+        args: { handoff_id: handoffId, workstream_token:opened.workstream_token },
       },
     }));
     expect(resumed).toMatchObject({

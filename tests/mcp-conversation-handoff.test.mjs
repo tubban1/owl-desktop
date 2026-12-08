@@ -91,7 +91,7 @@ describe("MCP Conversation Continuity", () => {
     await chatA.client.callTool({
       name: "planner_checkpoint",
       arguments: {
-        workstream_id: workstreamId,
+        workstream_id: opened.workstream_token,
         goal: "Finish OWL LAB 1.1 continuity",
         phase: "cross-chat E2E",
         summary: "Conversation handoff tools are implemented.",
@@ -108,7 +108,7 @@ describe("MCP Conversation Continuity", () => {
       await chatA.client.callTool({
         name: "conversation_handoff_prepare",
         arguments: {
-          workstream_id: workstreamId,
+          workstream_id: opened.workstream_token,
           project: "OWL LAB",
           reason: "continuity_high",
           continuity_risk: "high",
@@ -160,7 +160,7 @@ describe("MCP Conversation Continuity", () => {
           goal: latest.resumeGoal,
           label: "OWL LAB",
           client_kind: "chatgpt",
-          resume_workstream_id: latest.resumeWorkstreamId,
+          resume_workstream_id: opened.workstream_token,
         },
       }),
     );
@@ -173,7 +173,7 @@ describe("MCP Conversation Continuity", () => {
     const continuity = jsonText(
       await chatB.client.callTool({
         name: "conversation_continuity_status",
-        arguments: { workstream_id: workstreamId },
+        arguments: { workstream_id: opened.workstream_token },
       }),
     );
     expect(continuity).toMatchObject({
@@ -194,7 +194,7 @@ describe("MCP Conversation Continuity", () => {
     const checkpoint = jsonText(
       await chatB.client.callTool({
         name: "planner_checkpoint_status",
-        arguments: { workstream_id: workstreamId },
+        arguments: { workstream_id: opened.workstream_token },
       }),
     );
     expect(checkpoint).toMatchObject({
@@ -211,7 +211,7 @@ describe("MCP Conversation Continuity", () => {
       await chatB.client.callTool({
         name: "conversation_handoff_consume",
         arguments: {
-          workstream_id: workstreamId,
+          workstream_id: opened.workstream_token,
           handoff_id: handoffId,
         },
       }),

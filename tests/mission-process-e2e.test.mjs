@@ -54,7 +54,7 @@ describe("Existing Runtime permission settings govern agents without duplicate M
     const id=Object.keys(store.read().owners)[0];
     expect(store.get(id).workstream.missionContract.approval).toBeUndefined();
     const invoke=(name,args)=>client.callTool({name,arguments:{
-      workstream_id:id,...args,
+      workstream_id:parse(opened).workstream_token,...args,
     }});
     const started=await invoke("start_process",{
       command:"printf 'already approved' ",cwd:root,workspace_mode:"write",
