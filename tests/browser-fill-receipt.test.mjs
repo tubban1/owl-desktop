@@ -7,9 +7,8 @@ function setup(result){
    status:()=>({connected:true}),
    request:async(_owner,op,args)=>{
      calls.push([op,args]);
-     if(op==="snapshot")return {pageId:7,snapshot:{
-       url:"https://ads.google.com/local",controls:[{uid:"owl-agent-4",tag:"div",
-         role:"textbox",type:"",editable:true}]}};
+     if(op==="observed_control")return {pageId:7,pageUrl:"https://ads.google.com/local",
+       uid:"owl-agent-4",tag:"div",role:"textbox",type:""};
      if(op==="fill")return result;
      throw Error("UNEXPECTED_BROKER_CALL");
    }
@@ -21,7 +20,7 @@ describe("Native Agent Browser fill receipt",()=>{
    const {bridge,calls}=setup({pageId:7});
    await expect(bridge.fill(owner,"owl-agent-4","shiatsu therapie"))
      .rejects.toThrow("BROWSER_FILL_NOT_CONFIRMED");
-   expect(calls.map(x=>x[0])).toEqual(["snapshot","fill"]);
+   expect(calls.map(x=>x[0])).toEqual(["observed_control","fill"]);
  });
  it("accepts new trusted input DOM evidence but never claims a site save",async()=>{
    const {bridge}=setup({pageId:7,filled:true,domVerified:true,

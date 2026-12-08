@@ -11,6 +11,11 @@ export function registerBrowserWorkflowTools({tool,server,z,trustedUserChrome}) 
     {uid:z.string().min(1).max(100)},
     {title:"Click With Agent's Tab Cursor",readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true},
     async({uid})=>{const{bridge,owner}=trustedUserChrome();return bridge.cursorClick(owner,uid);});
+  tool(server,"browser_agent_select_option",
+    "Select one exact option in an observed native select or explicitly linked, non-sensitive ARIA listbox. Wait for asynchronous options, open/select once, and report UI confirmation separately from website persistence. Never submits or grants consent.",
+    {uid:z.string().regex(/^owl-agent-\d{1,3}$/),value:z.string().min(1).max(240)},
+    {title:"Select Agent Browser Option",readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true},
+    async({uid,value})=>{const{bridge,owner}=trustedUserChrome();return bridge.selectOption(owner,uid,value);});
   tool(server,"browser_agent_cursor_hide",
     "Remove OWL Agent's local cursor overlay from its own selected browser tab. Does not touch user pointer or session.",
     {},{title:"Hide Agent's Tab Cursor",readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},

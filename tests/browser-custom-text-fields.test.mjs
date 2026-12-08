@@ -83,7 +83,7 @@ describe("Agent Browser custom text fields in owner-isolated Chrome",()=>{
     expect(result).toMatchObject({selected:true,domVerified:true,
       websitePersisted:false,inputMethod:"tab_scoped_native_select"});
     expect(calls.filter(x=>x[0]==="inject").map(x=>x[1]))
-      .toEqual(["prepareTrustedTextField","inspect","selectTrustedAgentOption"]);
+      .toEqual(["prepareTrustedTextField","selectTrustedAgentOption"]);
     expect(calls.filter(x=>x[0]==="attach")).toHaveLength(0);
   });
   it("fills a framework input using trusted Chromium input and no OS keyboard",async()=>{
@@ -259,8 +259,8 @@ describe("Rich editor compatibility bridge",()=>{
      request:async(owner,op,args)=>{
        calls.push({owner,op,args});
        if(op==="rich_editor_insert")throw Error("EDITOR_NOT_EDITABLE");
-       if(op==="snapshot")return {snapshot:{url:origin+"/aw",
-         controls:[{uid:"owl-agent-5",tag:"div",role:"textbox"}]}};
+       if(op==="observed_control")return {pageUrl:origin+"/aw",
+         uid:"owl-agent-5",tag:"div",role:"textbox"};
        if(op==="fill")return {pageId:7,filled:true,domVerified:true,websitePersisted:false};
        throw Error("OTHER_TOOL");
      }
@@ -269,7 +269,7 @@ describe("Rich editor compatibility bridge",()=>{
    const result=await bridge.richEditorInsert("owner-A","owl-agent-5","shiatsu therapie");
    expect(result).toMatchObject({edited:true,filled:true,domVerified:true,
      compatibilityFallback:"trusted_text",websitePersisted:false});
-   expect(calls.map(x=>x.op)).toEqual(["rich_editor_insert","snapshot","fill"]);
+   expect(calls.map(x=>x.op)).toEqual(["rich_editor_insert","observed_control","fill"]);
    expect(calls.every(x=>x.owner==="owner-A")).toBe(true);
  });
  it("never falls back from a credential/sensitive field denial",async()=>{

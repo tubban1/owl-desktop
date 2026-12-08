@@ -34,3 +34,14 @@ export function readFileInputSelection(uid,expectedOrigin) {
   return {origin:location.origin,selectedCount:el.files?.length||0,
     fileNames:[...(el.files||[])].slice(0,5).map(f=>f.name)};
 }
+
+// Some upload components consume and recreate the file input asynchronously.
+// Wait briefly for an actual page-side filename receipt, never treating a
+// successful CDP file selection as server-side upload confirmation.
+export async function awaitAgentUploadUiReceipt(verify) {
+  for (const delayMs of [0, 90, 180, 300]) {
+    if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+    if (await verify() === true) return true;
+  }
+  return false;
+}

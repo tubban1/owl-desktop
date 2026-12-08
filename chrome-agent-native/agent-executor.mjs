@@ -1,4 +1,5 @@
-import {discoverFileInputs,verifyFileInput,readFileInputSelection} from "./file-inputs.mjs";
+import {discoverFileInputs,verifyFileInput,readFileInputSelection,
+  awaitAgentUploadUiReceipt} from "./file-inputs.mjs";
 // CDP accepts both POSIX and Windows drive-absolute file paths. The Native
 // Host supplies these paths only after owner/root/origin authorization.
 export function isNativeAbsoluteStagePath(value) {
@@ -10,10 +11,11 @@ import {createAgentDownloadWorkflow,detectPageReceipt} from "./download-workflow
 import {inspectP2Capabilities} from "./p2-capabilities.mjs";
 import {pastePlainText,dragDropWithinPage} from "./p2-interactions.mjs";
 import {locateAgentFileDropZone,checkAgentFileDropZone} from "./file-drop-zone.mjs";
-import {prepareAgentRichEditor,checkAgentRichEditor} from "./rich-editor.mjs";
-import {locateVirtualCursorTarget,showVirtualCursor,hideVirtualCursor} from "./virtual-cursor.mjs";
+import {prepareAgentRichEditor,checkAgentRichEditor,awaitVerifiedAgentRichEditorCommit} from "./rich-editor.mjs";
+import {locateVirtualCursorTarget,readVirtualCursorReceipt,showVirtualCursor,hideVirtualCursor} from "./virtual-cursor.mjs";
 import {executeFormAction} from "./form-controls.mjs";
 import {selectTrustedAgentOption} from "./trusted-select.mjs";
+import {boundSelectStep} from "./bound-select.mjs";
 import {prepareTrustedTextField,checkTrustedTextField,
   locateTrustedTextActivation,inspectTrustedTextControl} from "./trusted-text-field.mjs";
 
@@ -23,11 +25,27 @@ import {prepareTrustedTextField,checkTrustedTextField,
 // Created tabs may be closed; adopted human tabs must be preserved on release.
 // The store is chrome.storage.session and survives service-worker suspension.
 const MAX_TABS_PER_OWNER=12;
+const cursorPause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const sameCursorLayout=(a,b)=>{
+  if(!a?.valid||!b?.valid||a.identity!==b.identity||
+     Math.abs(a.x-b.x)>1||Math.abs(a.y-b.y)>1)return false;
+  for(const k of ["viewport","bounds"]){
+    if(JSON.stringify(a[k])!==JSON.stringify(b[k]))return false;
+  }
+  return true;
+};
 const urlOrigin=url=>{
   try{const u=new URL(url);return ["http:","https:"].includes(u.protocol)?u.origin:null;}
   catch{return null;}
 };
-export function createNativeAgentExecutor(chrome,storage){
+const authPopupUrl=url=>{
+  try{
+    const u=new URL(url);
+    return /(?:^|\/)(?:oauth2?|authorize|authorization|sso|login|signin|consent|authenticate)(?:\/|$)/i.test(u.pathname)||
+      (u.searchParams.has("client_id")&&(u.searchParams.has("redirect_uri")||u.searchParams.has("response_type")));
+  }catch{return false;}
+};
+export function createNativeAgentExecutor(chrome,storage,buildIdentity=null,sourceAttestation=null){
   const downloads=createAgentDownloadWorkflow(chrome,storage);
   const instanceId=globalThis.crypto?.randomUUID?.()||
     ("agent-worker-"+Date.now()+"-"+Math.random().toString(36).slice(2));
@@ -59,6 +77,18 @@ export function createNativeAgentExecutor(chrome,storage){
         const tab=await chrome.tabs.get(id);
         if(binding.adopted&&urlOrigin(tab.url)!==binding.origin)continue;
         if(!urlOrigin(tab.url)||tab.incognito)continue;
+        if(binding.popup){
+          const parent=checkpoint.owned[binding.parentId];
+          if(parent?.owner!==binding.owner)continue;
+          if(tab.openerTabId!==binding.parentId){
+            if(tab.openerTabId!==undefined||!binding.childTargetId||!binding.parentTargetId||
+               !chrome.debugger.getTargets)continue;
+            const targets=await chrome.debugger.getTargets();
+            if(!targets.some(t=>t.tabId===id&&t.id===binding.childTargetId)||
+               !targets.some(t=>t.tabId===binding.parentId&&t.id===binding.parentTargetId))continue;
+          }
+          if(urlOrigin(tab.url)!==binding.origin||authPopupUrl(tab.url))binding.humanGated=true;
+        }
         owned[id]=binding;
       }catch{}
     }
@@ -73,6 +103,48 @@ export function createNativeAgentExecutor(chrome,storage){
       selected:(await storage.get("owlNativeSelected")).owlNativeSelected||{}};
   };
   const save=async s=>storage.set({owlNativeOwned:s.owned,owlNativeSelected:s.selected});
+  // Claim only a new tab with browser-reported opener and an exact URL
+  // from a user-gesture Page.windowOpen event emitted during this click.
+  // Cross-origin children are discoverable but reserved for the human.
+  async function claimClickChildren(owner,parentId,parentOrigin,existingIds,proofs,navigationProofs){
+    if(!proofs.length)return [];
+    const s=await read(),parent=s.owned[parentId];
+    if(parent?.owner!==owner)return [];
+    const all=await chrome.tabs.query({});
+    // Chrome can omit openerTabId for a separate popup window. The browser's
+    // onCreatedNavigationTarget event proves sourceTabId and destination ID.
+    // Correlate this with Page.windowOpen, never with time or URL alone.
+    let mapped=[];
+    try{mapped=await chrome.debugger.getTargets?.()||[];}catch{}
+    const parentTargetId=mapped.find(t=>t.tabId===parentId)?.id;
+    const result=[];
+    for(const proof of proofs){
+      const confirmed=navigationProofs.filter(n=>n.sourceTabId===parentId&&
+        n.sourceFrameId===0&&n.url===proof.url&&!existingIds.has(n.tabId));
+      const matches=all.filter(t=>Number.isInteger(t.id)&&!existingIds.has(t.id)&&
+        !s.owned[t.id]&&!t.incognito&&!t.pinned&&
+        ((t.openerTabId===parentId&&(t.url===proof.url||t.pendingUrl===proof.url))||
+          (t.openerTabId===undefined&&confirmed.length===1&&confirmed[0].tabId===t.id)));
+      if(matches.length!==1||proofs.filter(x=>x.url===proof.url).length!==1)continue;
+      const t=matches[0],childOrigin=urlOrigin(proof.url),currentOrigin=urlOrigin(t.url||t.pendingUrl);
+      if(!childOrigin||!currentOrigin||Object.values(s.owned).filter(x=>x.owner===owner).length>=MAX_TABS_PER_OWNER)continue;
+      const humanGated=childOrigin!==parentOrigin||currentOrigin!==childOrigin||
+        authPopupUrl(proof.url)||authPopupUrl(t.url||t.pendingUrl);
+      const childTargetId=mapped.find(target=>target.tabId===t.id)?.id;
+      s.owned[t.id]={owner,createdAt:Date.now(),adopted:false,parentId,
+        origin:childOrigin,humanGated,popup:true,
+        ...(parentTargetId&&childTargetId?{childTargetId,parentTargetId}:{})};
+      result.push({pageId:t.id,origin:currentOrigin,requiresHumanAuthorization:humanGated});
+    }
+    if(result.length)await save(s);
+    return result;
+  }
+  function restoreSelection(s,owner,tabId,binding){
+    if(s.selected[owner]!==tabId)return;
+    if(Number.isInteger(binding?.parentId)&&s.owned[binding.parentId]?.owner===owner)
+      s.selected[owner]=binding.parentId;
+    else delete s.selected[owner];
+  }
   async function current(owner,args={},requireSelected=true){
     const state=await read();
     const tabId=args.tabId??state.selected[owner];
@@ -80,12 +152,19 @@ export function createNativeAgentExecutor(chrome,storage){
       throw Error("AGENT_TAB_NOT_OWNED");
     let tab;
     try{tab=await chrome.tabs.get(tabId);}
-    catch{delete state.owned[tabId];if(state.selected[owner]===tabId)delete state.selected[owner];await save(state);throw Error("AGENT_TAB_CLOSED");}
+    catch{const binding=state.owned[tabId];delete state.owned[tabId];restoreSelection(state,owner,tabId,binding);await save(state);throw Error("AGENT_TAB_CLOSED");}
     const binding=state.owned[tabId];
     // A human-owned tab can later navigate somewhere unrelated. Re-check its
     // origin on every action rather than silently extending the adoption.
     if(binding.adopted && urlOrigin(tab.url)!==binding.origin &&
        args.allowOriginChanged!==true)throw Error("AGENT_REUSED_TAB_ORIGIN_CHANGED");
+    if(binding.popup&&!binding.humanGated&&
+       (urlOrigin(tab.url)!==binding.origin||authPopupUrl(tab.url))){
+      binding.humanGated=true;
+      await save(state);
+    }
+    if(binding.humanGated&&args.allowHumanPopup!==true)
+      throw Error("AGENT_POPUP_HUMAN_AUTHORIZATION_REQUIRED");
     return {state,tab,tabId};
   }
   async function inject(tabId,func,args=[]){
@@ -183,9 +262,18 @@ export function createNativeAgentExecutor(chrome,storage){
         if(el.shadowRoot)clearMarkers(el.shadowRoot,depth+1);
     };
     clearMarkers(document);
+    const registryKey=Symbol.for("owl.native.cursor.identity");
+    const registry=globalThis[registryKey] ||= {nodes:new WeakMap(),next:0,
+      documentId:globalThis.crypto?.randomUUID?.()||String(Date.now())+"-"+Math.random()};
+    registry.observed=new Map();
+    registry.observedLabels=new Map();
     const controls=nodes.slice(0,120).map(({el,shadowDepth},i)=>{
       const key="owl-agent-"+i;
       el.setAttribute("data-owl-agent-control",key);
+      registry.observed.set(key,el);
+      registry.observedLabels.set(key,[el.getAttribute("aria-label"),el.getAttribute("title"),
+        el.getAttribute("name"),el.getAttribute("placeholder"),el.textContent]
+        .filter(Boolean).join(" ").slice(0,500));
       return {uid:key,tag:el.tagName.toLowerCase(),type:el.getAttribute("type")||"",
         role:el.getAttribute("role")||"",
         editable:!!el.isContentEditable,
@@ -195,6 +283,16 @@ export function createNativeAgentExecutor(chrome,storage){
         shadowDepth,href:el.tagName==="A"?el.href:undefined};
     });
     return {title:document.title,url:location.href,text:(document.body?.innerText||"").slice(0,10000),controls};
+  }
+  function observedControl(uid,expectedOrigin){
+    if(location.origin!==expectedOrigin||!/^owl-agent-\d{1,3}$/.test(uid))
+      return {error:"AGENT_SNAPSHOT_STALE"};
+    const registry=globalThis[Symbol.for("owl.native.cursor.identity")];
+    const el=registry?.observed?.get(uid);
+    if(!el?.isConnected||el.getAttribute("data-owl-agent-control")!==uid)
+      return {error:"AGENT_SNAPSHOT_STALE"};
+    return {uid,tag:el.tagName.toLowerCase(),type:el.getAttribute("type")||"",
+      role:el.getAttribute("role")||"",pageUrl:location.href};
   }
   function operate(uid,value,op){
     const selector='[data-owl-agent-control="'+CSS.escape(uid)+'"]';
@@ -241,14 +339,19 @@ export function createNativeAgentExecutor(chrome,storage){
     }
     throw Error("UNKNOWN_PAGE_OPERATION");
   }
-  async function run({owner,op,args={}}){
+  async function run({owner,op,args={}},internalDebuggerScope=null){
     if(typeof owner!=="string"||owner.length<2||owner.length>240)throw Error("NATIVE_OWNER_INVALID");
     if(op==="extension_info"){
       await restoreAfterReload();
+      const version=chrome.runtime?.getManifest?.().version||"unknown";
+      const buildVerified=!!sourceAttestation && await sourceAttestation &&
+        buildIdentity?.version===version &&
+        /^[a-f0-9]{40}$/.test(buildIdentity.commit||"") &&
+        /^[a-f0-9]{64}$/.test(buildIdentity.fingerprint||"");
       return {
-      instanceId,version:chrome.runtime?.getManifest?.().version||"unknown",
-      selfReloadProtocol:1,source:"owl-native-chrome",canSelfReload:true,
-      features:{trustedTextInsert:true,lazyTextActivation:true,readonlyFieldInspection:true}};
+        instanceId,version,build:buildVerified?buildIdentity:null,
+        buildVerified, selfReloadProtocol:1,source:"owl-native-chrome",canSelfReload:true,
+        features:{trustedTextInsert:true,lazyTextActivation:true,readonlyFieldInspection:true}};
     }
     if(op==="extension_prepare_reload"){
       if(!persistent)throw Error("EXTENSION_PERSISTENT_CHECKPOINT_UNAVAILABLE");
@@ -283,7 +386,9 @@ export function createNativeAgentExecutor(chrome,storage){
       // including pages with different query strings, accounts or paths.
       const visibleTabs=await chrome.tabs.query({});
       const eligible=visibleTabs.filter(tab=>Number.isInteger(tab.id) &&
-        !tab.incognito && !tab.pinned && urlOrigin(tab.url) &&
+        !tab.incognito && !tab.pinned && !state.owned[tab.id]?.humanGated &&
+        !(state.owned[tab.id]?.popup&&(authPopupUrl(tab.url)||
+          urlOrigin(tab.url)!==state.owned[tab.id].origin)) && urlOrigin(tab.url) &&
         new URL(tab.url).href===targetUrl);
       // Inactive first, regardless of whether this Session already owns it.
       // Do not adopt a foreground human tab solely because its URL matches.
@@ -317,15 +422,18 @@ export function createNativeAgentExecutor(chrome,storage){
         if(value.owner!==owner)continue;
         try{
           const tab=await chrome.tabs.get(Number(key));
-          if(value.adopted && urlOrigin(tab.url)!==value.origin)continue;
-          tabs.push({pageId:tab.id,url:tab.url,selected:s.selected[owner]===tab.id,
-            adoptedHumanTab:!!value.adopted,background:tab.active===false});
+          if(value.adopted&&urlOrigin(tab.url)!==value.origin)continue;
+          const gated=value.humanGated||value.popup&&(urlOrigin(tab.url)!==value.origin||authPopupUrl(tab.url));
+          tabs.push({pageId:tab.id,url:gated?(urlOrigin(tab.url)||value.origin):tab.url,
+            selected:s.selected[owner]===tab.id,adoptedHumanTab:!!value.adopted,
+            background:tab.active===false,...(value.popup?{parentPageId:value.parentId,
+              requiresHumanAuthorization:!!gated}:{})});
         }catch{}
       }
       return {tabs};
     }
     if(op==="use"){
-      const {state,tabId}=await current(owner,{tabId:args.pageId});
+      const {state,tabId}=await current(owner,{tabId:args.pageId,allowHumanPopup:true});
       state.selected[owner]=tabId;await save(state);
       return {pageId:tabId,selected:true,foregroundUnchanged:true};
     }
@@ -339,11 +447,66 @@ export function createNativeAgentExecutor(chrome,storage){
       return downloads.state(owner,args.downloadId,{includePath:true});
     if(op==="close_tab"&&!Number.isInteger(args.pageId))throw Error("AGENT_TAB_ID_REQUIRED");
     const {state,tab,tabId}=await current(owner,op==="close_tab"?
-      {tabId:args.pageId,allowOriginChanged:true}:{});
+      {tabId:args.pageId,allowOriginChanged:true,allowHumanPopup:true}:
+      {allowHumanPopup:op==="focus_login"});
     if(op==="download_start"){
       if(typeof args.linkUid!=="string"||args.linkUid.length>120)
         throw Error("DOWNLOAD_LINK_UID_INVALID");
       return downloads.start(owner,tab,args,inject);
+    }
+    if(op==="select_option"){
+      if(!/^owl-agent-\d{1,3}$/.test(args.uid||"")||
+         typeof args.value!=="string"||!args.value.trim()||args.value.length>240)
+        throw Error("SELECT_ARGUMENT_INVALID");
+      const origin=urlOrigin(tab.url);
+      if(!origin)throw Error("SELECT_ORIGIN_MISMATCH");
+      const control=await inject(tabId,observedControl,[args.uid,origin]);
+      if(control?.error)throw Error(control.error);
+      if(control.tag==="select"){
+        let result,identity=null;
+        for(let i=0;i<10;i++){
+          result=await inject(tabId,selectTrustedAgentOption,[args.uid,args.value,origin,identity]);
+          if(result?.selected)return {pageId:tabId,...result,inputMethod:"tab_scoped_native_select"};
+          if(result?.error!=="SELECT_OPTION_NOT_UNIQUE_OR_AVAILABLE"||!result.retryable)break;
+          identity=result.identity;
+          if(i<9)await cursorPause(120);
+        }
+        throw Error(result?.error||"SELECT_NOT_CONFIRMED");
+      }
+      let token=null,scope=null;
+      const step=mode=>inject(tabId,boundSelectStep,[mode,args.uid,args.value,origin,token]);
+      try{
+        let result=await step("begin");token=result?.token??null;
+        if(result?.error)throw Error(result.error);
+        if(result?.selected)return {pageId:tabId,...result};
+        if(result?.needsOpen){
+          // One short, internal attachment for this compound select only.
+          // No persistence across user commands; always detach on exit.
+          await chrome.debugger.attach({tabId},"1.3");
+          scope={owner,tabId,attached:true};
+          const opened=await run({owner,op:"cursor_click",args:{uid:args.uid}},scope);
+          if(!opened?.clicked)throw Error("SELECT_OPENER_NOT_DISPATCHED");
+        }
+        for(let i=0;!result?.ready&&i<10;i++){
+          result=await step("poll");
+          if(result?.error)throw Error(result.error);
+          if(result?.selected)return {pageId:tabId,...result};
+          if(!result?.ready&&i<9)await cursorPause(120);
+        }
+        if(!result?.ready||result.optionUid!=="owl-agent-999")
+          throw Error("SELECT_OPTION_NOT_UNIQUE_OR_AVAILABLE");
+        // The user explicitly requested this exact option. Dispatch once.
+        const click=await run({owner,op:"cursor_click",args:{uid:result.optionUid}},scope);
+        if(!click?.clicked)throw Error("SELECT_OPTION_NOT_DISPATCHED");
+        const receipt=await step("finish").catch(()=>null);
+        return {pageId:tabId,selected:receipt?.selected===true,
+          domVerified:receipt?.domVerified===true,dispatched:true,websitePersisted:false,
+          state:receipt?.selected?"ui_observed":"dispatched_unconfirmed",
+          inputMethod:"tab_scoped_bound_listbox"};
+      }finally{
+        if(token)await step("cleanup").catch(()=>{});
+        if(scope?.attached)await chrome.debugger.detach({tabId}).catch(()=>{});
+      }
     }
     if(op==="form_controls"){
       const origin=urlOrigin(tab.url);
@@ -427,13 +590,15 @@ export function createNativeAgentExecutor(chrome,storage){
         check.fileNames.every((n,i)=>n===files[i].filename);
       let siteUiObserved=false;
       if(!selected){
-        const latest=await chrome.tabs.get(tabId);
-        if(urlOrigin(latest.url)!==expectedOrigin)throw Error("UPLOAD_ORIGIN_CHANGED");
-        const observed=await Promise.all(files.map(f=>
-          inject(tabId,detectPageReceipt,[f.filename,expectedOrigin])));
-        if(!observed.every(r=>r?.observed===true))
+        siteUiObserved=await awaitAgentUploadUiReceipt(async()=>{
+          const latest=await chrome.tabs.get(tabId);
+          if(urlOrigin(latest.url)!==expectedOrigin)throw Error("UPLOAD_ORIGIN_CHANGED");
+          const observed=await Promise.all(files.map(f=>
+            inject(tabId,detectPageReceipt,[f.filename,expectedOrigin])));
+          return observed.every(r=>r?.observed===true);
+        });
+        if(!siteUiObserved)
           throw Error("UPLOAD_INPUT_OR_UI_CONFIRMATION_MISSING");
-        siteUiObserved=true;
       }
       return {pageId:tabId,selected:true,selectedCount:files.length,
         selectedFileNames:files.map(f=>f.filename),siteUiObserved,
@@ -472,16 +637,29 @@ export function createNativeAgentExecutor(chrome,storage){
           await chrome.debugger.sendCommand(target,"Emulation.setFocusEmulationEnabled",{enabled:true});
           emulated=true;
         }
-        await inject(tabId,showVirtualCursor,[zone.x,zone.y,"click"]);
+        // The native file picker uses the same pre-dispatch stabilization.
+        // The already-authorized file ticket and intercepted chooser checks
+        // remain unchanged; no second click once the press is attempted.
+        let stable=null,previous=null;
+        for(let i=0;i<8;i++){
+          const next=await inject(tabId,locateVirtualCursorTarget,
+            [targetUid,origin,"upload",zone.identity??null]);
+          if(next?.error&&next.error!=="CURSOR_TARGET_OCCLUDED")throw Error(next.error);
+          if(sameCursorLayout(previous,next)){stable=next;break;}
+          previous=next;
+          if(i<7)await cursorPause(45);
+        }
+        if(!stable)throw Error(previous?.error||"UPLOAD_TRIGGER_MOVED");
+        await inject(tabId,showVirtualCursor,[stable.x,stable.y,"click"]);
         await chrome.debugger.sendCommand(target,"Input.dispatchMouseEvent",{
-          type:"mouseMoved",x:zone.x,y:zone.y});
-        const repeat=await inject(tabId,locateVirtualCursorTarget,[targetUid,origin,"upload"]);
-        if(!repeat?.valid||Math.abs(repeat.x-zone.x)>3||Math.abs(repeat.y-zone.y)>3)
+          type:"mouseMoved",x:stable.x,y:stable.y});
+        const repeat=await inject(tabId,locateVirtualCursorTarget,[targetUid,origin,"upload",zone.identity??null]);
+        if(!sameCursorLayout(stable,repeat))
           throw Error(repeat?.error||"UPLOAD_TRIGGER_MOVED");
         await chrome.debugger.sendCommand(target,"Input.dispatchMouseEvent",{
-          type:"mousePressed",x:zone.x,y:zone.y,button:"left",clickCount:1});
+          type:"mousePressed",x:stable.x,y:stable.y,button:"left",clickCount:1});
         await chrome.debugger.sendCommand(target,"Input.dispatchMouseEvent",{
-          type:"mouseReleased",x:zone.x,y:zone.y,button:"left",clickCount:1});
+          type:"mouseReleased",x:stable.x,y:stable.y,button:"left",clickCount:1});
         const chooser=await Promise.race([chooserPromise,new Promise(resolve=>{
           timeout=setTimeout(()=>resolve(null),3000);
         })]);
@@ -539,9 +717,8 @@ export function createNativeAgentExecutor(chrome,storage){
       try{
         await chrome.debugger.sendCommand(target,"Input.insertText",{text:args.value});
       }finally{await chrome.debugger.detach(target).catch(()=>{});}
-      const check=await inject(tabId,checkAgentRichEditor,[args.uid,origin,args.value]);
-      if(check?.error)throw Error(check.error);
-      if(!check?.domVerified)throw Error("EDITOR_FRAMEWORK_UPDATE_NOT_CONFIRMED");
+      await awaitVerifiedAgentRichEditorCommit(()=>
+        inject(tabId,checkAgentRichEditor,[args.uid,origin,args.value]));
       return {pageId:tabId,edited:true,uid:args.uid,length:args.value.length,
         domVerified:true,websitePersisted:false,systemKeyboardUsed:false,
         inputMethod:"chromium_trusted_text"};
@@ -583,19 +760,57 @@ export function createNativeAgentExecutor(chrome,storage){
       const origin=urlOrigin(tab.url);
       if(!origin)throw Error("CURSOR_UNSAFE_ORIGIN");
       const click=op!=="cursor_move";
-      const zone=await inject(tabId,locateVirtualCursorTarget,
+      let zone=await inject(tabId,locateVirtualCursorTarget,
         [args.uid,origin,click?"click":"move"]);
-      if(zone?.error)throw Error(zone.error);
-      if(!zone?.valid)throw Error("CURSOR_TARGET_NOT_AVAILABLE");
+      if(zone?.error&&zone.error!=="CURSOR_TARGET_OCCLUDED")throw Error(zone.error);
+      if(!zone?.valid&&!zone?.identity)throw Error(zone?.error||"CURSOR_TARGET_NOT_AVAILABLE");
+      const identity=zone.identity??null;
+      const beforeViewport=zone.viewport??null;
+      const beforePoint=zone.valid?{x:zone.x,y:zone.y}:null;
+      let layoutSamples=0,preDispatchRetries=0;
+      const locate=async(armReceipt=false)=>{
+        const result=await inject(tabId,locateVirtualCursorTarget,
+          [args.uid,origin,click?"click":"move",identity,armReceipt]);
+        layoutSamples++;
+        if(result?.error&&result.error!=="CURSOR_TARGET_OCCLUDED")throw Error(result.error);
+        if(identity!==null&&result?.identity!==identity)throw Error("CURSOR_TARGET_IDENTITY_CHANGED");
+        return result;
+      };
+      const settle=async()=>{
+        let previous=null,consecutive=0;
+        for(let i=0;i<12;i++){
+          const next=await locate();
+          consecutive=sameCursorLayout(previous,next)?consecutive+1:0;
+          if(consecutive>=2)return next;
+          previous=next;
+          if(i<11)await cursorPause(50);
+        }
+        throw Error(previous?.error||"CURSOR_LAYOUT_UNSTABLE");
+      };
       // Overlay is page-local and pointer-events:none. It is not the
       // actual OS cursor; browser input goes to this tab only.
       const target={tabId};
       let attached=false,fileChooserIntercepted=false,focusEmulated=false;
-      let trustedClickArmed=false;
+      const sharedAttachment=internalDebuggerScope?.attached===true&&
+        internalDebuggerScope.owner===owner&&internalDebuggerScope.tabId===tabId;
+      let chooserEnabled=false,trustedClickArmed=false;
+      const existingIds=click?new Set((await chrome.tabs.query({})).map(t=>t.id)):new Set();
+      const popupProofs=[],navigationProofs=[];
+      const onNavigationTarget=event=>{
+        if(trustedClickArmed&&event.sourceTabId===tabId&&event.sourceFrameId===0&&
+           Number.isInteger(event.tabId)&&!existingIds.has(event.tabId)&&
+           urlOrigin(event.url)&&navigationProofs.length<8)
+          navigationProofs.push({sourceTabId:event.sourceTabId,sourceFrameId:event.sourceFrameId,
+            tabId:event.tabId,url:event.url});
+      };
+      let childTabs=[],trustedClickObserved=false;
       const nativeDownloadProofs=[];
       const onEvent=(source,method,params)=>{
         if(source.tabId!==tabId)return;
         if(method==="Page.fileChooserOpened")fileChooserIntercepted=true;
+        if(method==="Page.windowOpen"&&trustedClickArmed&&params?.userGesture===true&&
+           urlOrigin(params.url)&&popupProofs.length<4)
+          popupProofs.push({url:params.url});
         if(method==="Page.downloadWillBegin"&&trustedClickArmed){
           // The tab-scoped debugger, not the global Chrome download history,
           // proves this download originated during our trusted click.
@@ -603,16 +818,22 @@ export function createNativeAgentExecutor(chrome,storage){
             owner,tabId,origin,params).catch(()=>{}));
         }
       };
-      if(click)chrome.debugger.onEvent.addListener(onEvent);
+      if(click){
+        chrome.debugger.onEvent.addListener(onEvent);
+        chrome.webNavigation?.onCreatedNavigationTarget?.addListener(onNavigationTarget);
+      }
       let dispatched=false;
       try{
-        await chrome.debugger.attach(target,"1.3");
-        attached=true;
+        if(!sharedAttachment){
+          await chrome.debugger.attach(target,"1.3");
+          attached=true;
+        }
         if(click){
           await chrome.debugger.sendCommand(target,"Page.enable");
           // Prevent JS click handlers from opening a shared OS Finder/Explorer
           // picker: DOM.setFileInputFiles is the safe file-attachment route.
           await chrome.debugger.sendCommand(target,"Page.setInterceptFileChooserDialog",{enabled:true});
+          chooserEnabled=true;
         }
         const latest=await chrome.tabs.get(tabId);
         if(urlOrigin(latest.url)!==origin)
@@ -626,15 +847,26 @@ export function createNativeAgentExecutor(chrome,storage){
             "Emulation.setFocusEmulationEnabled",{enabled:true});
           focusEmulated=true;
         }
-        await inject(tabId,showVirtualCursor,[zone.x,zone.y,click?"click":"move"]);
-        await chrome.debugger.sendCommand(target,"Input.dispatchMouseEvent",{
-          type:"mouseMoved",x:zone.x,y:zone.y});
+        // The debugger infobar and hover-driven layout can resize the page.
+        // Sample stability and reposition without detaching or clicking.
+        for(let attempt=0;attempt<3;attempt++){
+          zone=await settle();
+          await inject(tabId,showVirtualCursor,[zone.x,zone.y,click?"click":"move"]);
+          await chrome.debugger.sendCommand(target,"Input.dispatchMouseEvent",{
+            type:"mouseMoved",x:zone.x,y:zone.y});
+          if(!click)break;
+          const repeat=await locate();
+          if(sameCursorLayout(zone,repeat))break;
+          preDispatchRetries++;
+          if(attempt===2)throw Error(repeat?.error||"CURSOR_LAYOUT_UNSTABLE");
+        }
         if(click){
-          // Re-check immediately before the state-changing event.
-          const repeat=await inject(tabId,locateVirtualCursorTarget,[args.uid,origin,"click"]);
-          if(repeat?.error||!repeat?.valid||
-             Math.abs(repeat.x-zone.x)>3||Math.abs(repeat.y-zone.y)>3)
-            throw Error(repeat?.error||"CURSOR_TARGET_MOVED");
+          const latestTab=await chrome.tabs.get(tabId);
+          if(urlOrigin(latestTab.url)!==origin)throw Error("CURSOR_PAGE_OR_ORIGIN_CHANGED");
+          const final=await locate(true);
+          if(!sameCursorLayout(zone,final))throw Error(final?.error||"CURSOR_LAYOUT_UNSTABLE");
+          // Exactly one press/release pair. Once dispatch begins, never replay
+          // an uncertain action even if a browser API rejects or times out.
           trustedClickArmed=true;
           await chrome.debugger.sendCommand(target,"Input.dispatchMouseEvent",{
             type:"mousePressed",x:zone.x,y:zone.y,button:"left",clickCount:1});
@@ -644,8 +876,22 @@ export function createNativeAgentExecutor(chrome,storage){
           // website button is clicked. Keep this tab-scoped observer briefly
           // attached for download/export controls, without delaying all clicks.
           await new Promise(resolve=>setTimeout(resolve,zone.downloadIntent?1500:100));
+          if(popupProofs.length)await cursorPause(150);
           trustedClickArmed=false;
+          if(final.receiptToken){
+            const receipt=await inject(tabId,readVirtualCursorReceipt,[final.receiptToken]).catch(()=>null);
+            trustedClickObserved=receipt?.trustedClickObserved===true;
+          }
           await Promise.allSettled(nativeDownloadProofs);
+          if(popupProofs.length&&latest.active===false){
+            // The browser may materialize the new tab shortly after the event.
+            // No claim by time, title or URL alone; require exact opener proof.
+            for(let i=0;i<4;i++){
+              childTabs=await claimClickChildren(owner,tabId,origin,existingIds,popupProofs,navigationProofs);
+              if(childTabs.length||i===3)break;
+              await cursorPause(75);
+            }
+          }
           if(fileChooserIntercepted)
             throw Error("CURSOR_NATIVE_PICKER_INTERCEPTED_USE_FILE_INPUT_TOOL");
         }
@@ -655,12 +901,21 @@ export function createNativeAgentExecutor(chrome,storage){
         if(focusEmulated)
           await chrome.debugger.sendCommand(target,
             "Emulation.setFocusEmulationEnabled",{enabled:false}).catch(()=>{});
+        if(sharedAttachment&&chooserEnabled)
+          await chrome.debugger.sendCommand(target,"Page.setInterceptFileChooserDialog",{enabled:false}).catch(()=>{});
         if(attached)await chrome.debugger.detach(target).catch(()=>{});
-        if(click)chrome.debugger.onEvent.removeListener(onEvent);
+        if(click){
+          chrome.debugger.onEvent.removeListener(onEvent);
+          chrome.webNavigation?.onCreatedNavigationTarget?.removeListener(onNavigationTarget);
+        }
       }
       return {pageId:tabId,uid:args.uid,x:zone.x,y:zone.y,
         ...(click?{clicked:dispatched,websitePersisted:false}:{moved:dispatched}),
-        cursorVisible:true,tabLocal:true,foregroundUnchanged:true,
+        cursorVisible:true,tabLocal:true,foregroundUnchanged:popupProofs.length===0,
+        layout:{beforeViewport,afterViewport:zone.viewport??null,beforePoint,
+          afterPoint:{x:zone.x,y:zone.y},samples:layoutSamples,preDispatchRetries},
+        ...(click?{clickEvidence:trustedClickObserved?"trusted_dom_click":"dispatch_only",
+          websiteEffectVerified:false,childTabs}:{}),
         virtualFocusEmulated:focusEmulated,
         osPointerMoved:false,systemMouseUsed:false,
         inputMethod:"tab_scoped_chrome_debugger"};
@@ -668,6 +923,11 @@ export function createNativeAgentExecutor(chrome,storage){
     if(op==="cursor_hide"){
       const result=await inject(tabId,hideVirtualCursor);
       return {pageId:tabId,...result,foregroundUnchanged:true,tabLocal:true};
+    }
+    if(op==="observed_control"){
+      const result=await inject(tabId,observedControl,[args.uid,urlOrigin(tab.url)]);
+      if(result?.error)throw Error(result.error);
+      return {pageId:tabId,...result};
     }
     if(op==="snapshot"){
       const result=await inject(tabId,inspect);
@@ -698,14 +958,23 @@ export function createNativeAgentExecutor(chrome,storage){
       // preparation proves the target is not a text field. Normal text
       // typing must not gain an extra snapshot/injection.
       if(prepared?.error==="TEXT_TARGET_NOT_EDITABLE"){
-        const snapshot=await inject(tabId,inspect);
-        const observed=snapshot?.controls?.find(x=>x.uid===args.uid);
-        if(observed?.tag==="select"){
-          const chosen=await inject(tabId,selectTrustedAgentOption,
-            [args.uid,args.value,origin]);
+        // Never re-snapshot: a shifted index could silently select another
+        // control. Resolve the exact existing marker and poll only missing
+        // options, never retry after changing a value.
+        let chosen,selectIdentity=null;
+        for(let i=0;i<6;i++){
+          chosen=await inject(tabId,selectTrustedAgentOption,
+            [args.uid,args.value,origin,selectIdentity]);
+          if(chosen?.selected)break;
+          if(chosen?.error!=="SELECT_OPTION_NOT_UNIQUE_OR_AVAILABLE"||!chosen.retryable)
+            break;
+          selectIdentity=chosen.identity;
+          if(i<5)await cursorPause(120);
+        }
+        if(chosen?.error!=="SELECT_TARGET_INVALID"){
           if(chosen?.error)throw Error(chosen.error);
           if(!chosen?.selected||!chosen.domVerified)throw Error("SELECT_NOT_CONFIRMED");
-          return {pageId:tabId,...chosen,foregroundUnchanged:true,
+          return {pageId:tabId,...chosen,filled:true,foregroundUnchanged:true,
             inputMethod:"tab_scoped_native_select",osPointerMoved:false};
         }
       }
@@ -805,10 +1074,11 @@ export function createNativeAgentExecutor(chrome,storage){
     if(op==="close_tab"){
       // close_tab on an adopted human tab means releasing Agent access;
       // never close a tab that the human had opened before adoption.
-      const adopted=!!state.owned[tabId]?.adopted;
+      const binding=state.owned[tabId];
+      const adopted=!!(binding?.adopted||binding?.humanGated);
       if(!adopted)await chrome.tabs.remove(tabId);
       delete state.owned[tabId];
-      if(state.selected[owner]===tabId)delete state.selected[owner];
+      restoreSelection(state,owner,tabId,binding);
       await save(state);
       await downloads.forgetTab(tabId);
       return {pageId:tabId,closed:!adopted,released:true,tabPreserved:adopted};
@@ -819,9 +1089,9 @@ export function createNativeAgentExecutor(chrome,storage){
     await downloads.forgetTab(tabId);
     const state=await read();
     if(!state.owned[tabId])return;
-    const owner=state.owned[tabId].owner;
+    const binding=state.owned[tabId],owner=binding.owner;
     delete state.owned[tabId];
-    if(state.selected[owner]===tabId)delete state.selected[owner];
+    restoreSelection(state,owner,tabId,binding);
     await save(state);
   }
   return {run,tabRemoved,downloadCreated:downloads.onChromeDownloadCreated,

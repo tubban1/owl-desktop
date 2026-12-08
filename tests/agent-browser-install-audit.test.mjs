@@ -2,7 +2,7 @@ import {describe,it,expect} from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import {auditAgentBrowserInstall,EXTENSION_ID} from "../scripts/lib/agent-browser-install-audit.mjs";
+import {auditAgentBrowserInstall,EXTENSION_ID,ASSETS} from "../scripts/lib/agent-browser-install-audit.mjs";
 
 async function withChromeFixture(fn){
   const root=await fs.mkdtemp(path.join(os.tmpdir(),"owl-browser-install-audit-"));
@@ -10,10 +10,7 @@ async function withChromeFixture(fn){
   const source=path.join(root,"expected");
   const installed=path.join(root,"installed");
   await Promise.all([fs.mkdir(chrome),fs.mkdir(source),fs.mkdir(installed)]);
-  const files=["manifest.json","service-worker.mjs","agent-executor.mjs",
-    "download-workflow.mjs","p2-capabilities.mjs","p2-interactions.mjs","file-inputs.mjs","file-drop-zone.mjs","rich-editor.mjs","virtual-cursor.mjs",
-     "form-controls.mjs","trusted-text-field.mjs","popup.html","popup.mjs",
-     "icons/icon16.png","icons/icon32.png","icons/icon48.png","icons/icon128.png"];
+  const files=ASSETS;
   await Promise.all([fs.mkdir(path.join(source,"icons")),fs.mkdir(path.join(installed,"icons"))]);
   for(const f of files){
     await fs.writeFile(path.join(source,f),f+" expected bytes");

@@ -97,9 +97,8 @@ export function createNativeChromeBridge({broker,uploadBroker,submissionGrantRea
   // route explicitly user-approved forms through the exact same guarded
   // Native Messaging workflow while new MCP tool discovery propagates.
   async function compatibleFill(owner,uid,value){
-    const snap=await req(owner,"snapshot");
-    const control=snap.snapshot?.controls?.find(x=>x.uid===uid);
-    if(!control)throw Error("FORM_CONTROL_NOT_IN_LATEST_SNAPSHOT");
+    const control=await req(owner,"observed_control",{uid});
+    if(control?.uid!==uid)throw Error("FORM_CONTROL_NOT_IN_LATEST_SNAPSHOT");
     if(["radio","checkbox","number"].includes(control.type)){
       const info=await req(owner,"form_controls");
       const row=info.controls?.find(x=>x.uid===uid);
@@ -141,16 +140,16 @@ export function createNativeChromeBridge({broker,uploadBroker,submissionGrantRea
     }
   }
   async function compatibleClick(owner,uid){
-    const snap=await req(owner,"snapshot");
-    const control=snap.snapshot?.controls?.find(x=>x.uid===uid);
+    const control=await req(owner,"observed_control",{uid});
+    if(control?.uid!==uid)throw Error("FORM_CONTROL_NOT_IN_LATEST_SNAPSHOT");
     if(control?.tag==="input"&&control.type==="submit"){
-      const grant=approvedGrantFor(snap.snapshot.url);
+      const grant=approvedGrantFor(control.pageUrl);
       if(grant.requiredConsent!==true||grant.optionalRetention!==false)
         throw Error("FORM_SUBMISSION_REQUIRES_SCOPED_USER_GRANT");
-      const review=await req(owner,"form_review",{pageUrl:snap.snapshot.url,submitUid:uid});
+      const review=await req(owner,"form_review",{pageUrl:control.pageUrl,submitUid:uid});
       // Caller cannot change the values by passing tool arguments: use
       // exactly the values confirmed in the local, user-owned grant.
-      return submitReviewed(owner,{pageUrl:snap.snapshot.url,submitUid:uid,
+      return submitReviewed(owner,{pageUrl:control.pageUrl,submitUid:uid,
         salary:grant.salary,notice:grant.notice,
         referralValue:review.referralValue});
     }
@@ -245,6 +244,7 @@ export function createNativeChromeBridge({broker,uploadBroker,submissionGrantRea
     use:(owner,pageId)=>req(owner,"use",{pageId}),
     snapshot:owner=>req(owner,"snapshot"),
     fill:compatibleFill,
+    selectOption:(owner,uid,value)=>req(owner,"select_option",{uid,value}),
     inspectTextControl:(owner,uid)=>req(owner,"text_control_inspect",{uid}),
     formControls:owner=>req(owner,"form_controls"),
     formSet:formSetApproved,

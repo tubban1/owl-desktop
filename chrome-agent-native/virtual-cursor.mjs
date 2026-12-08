@@ -1,6 +1,6 @@
 // P3: an Agent-owned, tab-local visual cursor. Never touches macOS/Windows input APIs.
 // Each injected function is self-contained: Chrome serializes it into an isolated world.
-export function locateVirtualCursorTarget(uid,expectedOrigin,mode="move"){
+export function locateVirtualCursorTarget(uid,expectedOrigin,mode="move",expectedIdentity=null,armReceipt=false){
   if(location.origin!==expectedOrigin)return {error:"CURSOR_ORIGIN_CHANGED"};
   if(!/^owl-agent-\d{1,3}$/.test(uid))return {error:"CURSOR_UID_INVALID"};
   if(!["move","click","upload"].includes(mode))return {error:"CURSOR_MODE_INVALID"};
@@ -27,20 +27,52 @@ export function locateVirtualCursorTarget(uid,expectedOrigin,mode="move"){
   if(style.visibility==="hidden"||style.display==="none"||style.pointerEvents==="none"||
      r.width<4||r.height<4||r.bottom<=0||r.right<=0||r.left>=innerWidth||r.top>=innerHeight)
     return {error:"CURSOR_TARGET_NOT_VISIBLE"};
-  const x=Math.round((Math.max(0,r.left)+Math.min(r.right,innerWidth-1))/2);
-  const y=Math.round((Math.max(0,r.top)+Math.min(r.bottom,innerHeight-1))/2);
-  const hit=document.elementFromPoint(x,y);
-  const belongs=(node)=>{
-    if(node===el||el.contains(node))return true;
-    // elementFromPoint returns a shadow host for some browsers.
-    if(node?.shadowRoot){const internal=node.shadowRoot.elementFromPoint?.(x,y);
-      if(internal===el||el.contains(internal))return true;}
-    return el.getRootNode()?.host===node;
-  };
-  if(!belongs(hit))return {error:"CURSOR_TARGET_OCCLUDED"};
+  // Isolated-world object identity survives layout changes but never a
+  // replacement DOM node or a navigation. No page-supplied identifier grants
+  // permission to a different control.
+  const key=Symbol.for("owl.native.cursor.identity");
+  const registry=globalThis[key] ||= {nodes:new WeakMap(),next:0,
+    documentId:globalThis.crypto?.randomUUID?.()||String(Date.now())+"-"+Math.random()};
+  if(registry.observed&&registry.observed.get(uid)!==el)
+    return {error:"AGENT_SNAPSHOT_STALE"};
+  if(!registry.nodes.has(el))registry.nodes.set(el,++registry.next);
   const label=[el.getAttribute("aria-label"),el.getAttribute("title"),
     el.getAttribute("name"),el.getAttribute("placeholder"),el.textContent]
     .filter(Boolean).join(" ").slice(0,500);
+  if(mode==="click"&&registry.observedLabels?.has(uid)&&registry.observedLabels.get(uid)!==label)
+    return {error:"CURSOR_TARGET_IDENTITY_CHANGED"};
+  const identity=JSON.stringify([registry.documentId,registry.nodes.get(el),
+    location.href||location.origin,el.tagName,el.getAttribute("type"),
+    el.getAttribute("role"),el.getAttribute("href"),label]);
+  if(expectedIdentity!==null&&identity!==expectedIdentity)
+    return {error:"CURSOR_TARGET_IDENTITY_CHANGED"};
+  const viewport={width:innerWidth,height:innerHeight,
+    visualWidth:globalThis.visualViewport?.width??innerWidth,
+    visualHeight:globalThis.visualViewport?.height??innerHeight,
+    offsetLeft:globalThis.visualViewport?.offsetLeft??0,
+    offsetTop:globalThis.visualViewport?.offsetTop??0};
+  const bounds={left:r.left,top:r.top,right:r.right,bottom:r.bottom};
+  // Prefer center; otherwise use only points proven to hit the actual element
+  // or a descendant, never an overlay or the outer shadow host alone.
+  const left=Math.max(0,r.left),right=Math.min(r.right,innerWidth-1);
+  const top=Math.max(0,r.top),bottom=Math.min(r.bottom,innerHeight-1);
+  const belongs=(node,x,y)=>{
+    for(let depth=0;node&&depth<9;depth++){
+      if(node===el||el.contains(node))return true;
+      const next=node.shadowRoot?.elementFromPoint?.(x,y);
+      if(!next||next===node)break;
+      node=next;
+    }
+    return false;
+  };
+  let point=null;
+  for(const [fx,fy] of [[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75],
+                        [.25,.25],[.75,.25],[.25,.75],[.75,.75]]){
+    const x=Math.round(left+(right-left)*fx),y=Math.round(top+(bottom-top)*fy);
+    if(belongs(document.elementFromPoint(x,y),x,y)){point={x,y};break;}
+  }
+  if(!point)return {error:"CURSOR_TARGET_OCCLUDED",identity,viewport,bounds};
+  const {x,y}=point;
   if(mode==="upload"){
     // Used only with an already-authorized one-use local file ticket.
     // Intercept the Chrome chooser BEFORE trusted pointer dispatch; never
@@ -86,7 +118,14 @@ export function locateVirtualCursorTarget(uid,expectedOrigin,mode="move"){
     const customOpener=pointerChoice&&(
       /(?:select|dropdown|combobox|listbox|picker|choice)/i.test(customChoiceHint)||
       /^(?:选择合集|添加到合集|请选择|选择分类|选择标签|select collection|choose category)$/i.test(label.trim()));
-    const safeChoiceOpener=nonSensitiveChoice&&(readOnlyChoice||customOpener);
+    // Explicit ARIA listbox relation, never a generic form button.
+    const linkedListbox=el.getAttribute("aria-controls")||el.getAttribute("aria-owns")||"";
+    const ariaChoiceOpener=/^[^\s]{1,128}$/.test(linkedListbox)&&
+      (el.getAttribute("aria-haspopup")==="listbox"||el.getAttribute("role")==="combobox")&&
+      ((tag==="button"&&type==="button")||["div","span"].includes(tag)||
+        (tag==="input"&&type==="text"&&el.readOnly===true))&&
+      !/consent|agree|terms|privacy|authorize|approve|permission|security|同意|授权|隐私|权限/i.test(label);
+    const safeChoiceOpener=nonSensitiveChoice&&(readOnlyChoice||customOpener||ariaChoiceOpener);
     const insideChoiceList=!!el.closest?.('[role="listbox"],[class*="select-option"],[class*="select-dropdown"],[class*="dropdown-menu"]');
     // WeChat Channels uses non-ARIA collection rows with labels like
     // "Agent陷阱共3个内容". Accept only this bounded, non-consequential
@@ -163,8 +202,36 @@ export function locateVirtualCursorTarget(uid,expectedOrigin,mode="move"){
         return {error:"CURSOR_ACTION_REQUIRES_HUMAN"};
     }else return {error:"CURSOR_UNSUPPORTED_CONTROL"};
   }
-  return {valid:true,x,y,uid,origin:location.origin,tag:el.tagName.toLowerCase(),
+  let receiptToken;
+  if(armReceipt&&mode==="click"&&typeof el.addEventListener==="function"){
+    const prior=registry.receipt;
+    if(prior){clearTimeout(prior.timer);prior.element.removeEventListener("click",prior.listener,true);}
+    receiptToken=globalThis.crypto?.randomUUID?.()||String(Date.now())+"-"+Math.random();
+    const receipt={token:receiptToken,identity,element:el,observed:false};
+    receipt.listener=event=>{
+      if(event.isTrusted&&event.button===0&&
+         (event.target===el||el.contains(event.target)||
+          event.composedPath?.().includes(el)))receipt.observed=true;
+    };
+    el.addEventListener("click",receipt.listener,true);
+    receipt.timer=setTimeout(()=>{
+      el.removeEventListener("click",receipt.listener,true);
+      if(registry.receipt===receipt)registry.receipt=null;
+    },4000);
+    registry.receipt=receipt;
+  }
+  return {valid:true,x,y,uid,identity,viewport,bounds,receiptToken,origin:location.origin,tag:el.tagName.toLowerCase(),
     downloadIntent:mode==="click"&&/(?:download|export|下载|导出)/i.test(label)};
+}
+// Observes only the trusted DOM click delivery, never website persistence.
+export function readVirtualCursorReceipt(token){
+  const registry=globalThis[Symbol.for("owl.native.cursor.identity")];
+  const receipt=registry?.receipt;
+  if(!receipt||receipt.token!==token)return {trustedClickObserved:false};
+  clearTimeout(receipt.timer);
+  receipt.element.removeEventListener("click",receipt.listener,true);
+  registry.receipt=null;
+  return {trustedClickObserved:receipt.observed===true};
 }
 export function showVirtualCursor(x,y,mode="move"){
   let host=document.querySelector('[data-owl-lab-agent-cursor-host="true"]');
@@ -172,7 +239,7 @@ export function showVirtualCursor(x,y,mode="move"){
     host=document.createElement("div");
     host.setAttribute("data-owl-lab-agent-cursor-host","true");
     Object.assign(host.style,{position:"fixed",inset:"0",pointerEvents:"none",
-      zIndex:"2147483647",overflow:"visible"});
+      zIndex:"2147483647",overflow:"clip",contain:"strict"});
     const root=host.attachShadow({mode:"closed"});
     const style=document.createElement("style");
     style.textContent=".cursor{position:absolute;width:16px;height:22px;filter:drop-shadow(0 2px 2px #171329a8);pointer-events:none}.cursor svg{display:block}.tag{position:absolute;left:12px;top:19px;white-space:nowrap;background:#6e56cf;color:white;border-radius:5px;padding:3px 6px;font:600 11px system-ui,sans-serif;box-shadow:0 1px 4px #0005;pointer-events:none}";
