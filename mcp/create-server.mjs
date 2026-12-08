@@ -1469,10 +1469,11 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
   tool(
     server,
     "write_file",
-    "Compatibility tool: create or replace an allowed UTF-8 local file.",
+    "Create or replace an allowed UTF-8 file with verified commit. overwrite=false requires atomic no-clobber by default; allow_non_atomic_create permits a weaker explicit exclusive create.",
     {
       path: z.string().min(1),
       content: z.string(),
+      allow_non_atomic_create: z.boolean().optional().describe("Explicitly permit exclusive no-clobber creation when atomic publication is unavailable. The new file can be visible before content is complete; never retry an uncertain result."),
       overwrite: z.boolean().optional(),
       create_parents: z.boolean().optional(),
     },
@@ -1480,7 +1481,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       title: "Write File",
       readOnlyHint: false,
       destructiveHint: false,
-      idempotentHint: true,
+      idempotentHint: false,
       openWorldHint: false,
     },
     async (args) => primitiveResult(await invoke("primitive.call", {
@@ -1497,6 +1498,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
     {
       path: z.string().min(1),
       content: z.string(),
+      allow_non_atomic_create: z.boolean().optional().describe("Explicitly permit exclusive no-clobber creation when atomic publication is unavailable. The new file can be visible before content is complete; never retry an uncertain result."),
       create_parents: z.boolean().optional(),
     },
     {
@@ -1527,7 +1529,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       title: "Edit File",
       readOnlyHint: false,
       destructiveHint: false,
-      idempotentHint: true,
+      idempotentHint: false,
       openWorldHint: false,
     },
     async (args) => primitiveResult(await invoke("primitive.call", {
@@ -1553,7 +1555,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       title: "Batch Edit Files",
       readOnlyHint: false,
       destructiveHint: false,
-      idempotentHint: true,
+      idempotentHint: false,
       openWorldHint: false,
     },
     async (args) => primitiveResult(await invoke("primitive.call", {
@@ -1761,7 +1763,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       const requested = Math.min(limit ?? 50, 100);
       const diagnostics = await invoke(
         "diagnostics.get",
-        { auditLimit: requested },
+        { auditLimit: requested, ...(toolName ? { auditTool: toolName } : {}) },
         15_000,
       );
       const rows = Array.isArray(diagnostics?.audit?.recent)
@@ -1773,9 +1775,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
         requestedLimit: limit ?? 50,
         runtimeLimit: requested,
         truncatedByRuntime: (limit ?? 50) > requested,
-        entries: toolName
-          ? rows.filter((entry) => entry?.tool === toolName)
-          : rows,
+        entries: rows,
       };
     },
   );
