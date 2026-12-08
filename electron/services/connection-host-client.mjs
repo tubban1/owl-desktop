@@ -152,6 +152,10 @@ export class ConnectionHostClient {
     });
   }
 
+  observationCandidates(){return this.request("/observation/candidates");}
+  approveObservation(grant){return this.request("/observation/grants",{method:"POST",body:grant,timeoutMs:15000});}
+  revokeObservation(observerOwnerId){return this.request("/observation/revoke",{method:"POST",body:{observerOwnerId}});}
+
   missionReviews(options = {}) {
     return this.request("/missions/reviews", { ...options, timeoutMs: options.timeoutMs ?? 5_000 });
   }

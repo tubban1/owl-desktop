@@ -96,8 +96,8 @@ describe("Existing MCP fill/click compatibility",()=>{
    ];
    const broker={status:()=>({connected:true}),request:async(_owner,op,args)=>{
      called.push([op,args]);
-     if(op==="snapshot")return {snapshot:{url:PAGE,controls:rows.map(x=>({
-       uid:x.uid,type:x.type,tag:"input",label:x.label}))}};
+     if(op==="observed_control"){const row=rows.find(x=>x.uid===args.uid);
+       return {...row,tag:"input",pageUrl:PAGE};}
      if(op==="form_controls")return {pageUrl:PAGE,controls:rows};
      if(op==="form_set")return {ok:true,...args};
      return {};
@@ -115,8 +115,8 @@ describe("Existing MCP fill/click compatibility",()=>{
  });
  it("routes existing click for user-approved submit but never claims confirmation",async()=>{
    const broker={status:()=>({connected:true}),request:async(_owner,op,args)=>{
-     if(op==="snapshot")return {snapshot:{url:PAGE,controls:[
-       {uid:"owl-agent-49",tag:"input",type:"submit",label:"commit"}]}};
+     if(op==="observed_control")return {pageUrl:PAGE,
+       uid:"owl-agent-49",tag:"input",type:"submit",label:"commit"};
      if(op==="form_review")return {...review,referralValue:"false",referralLabel:"No"};
      if(op==="form_submit")return {dispatched:true,siteConfirmed:false};
      throw Error("unexpected "+op);

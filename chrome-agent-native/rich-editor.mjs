@@ -44,3 +44,17 @@ export function checkAgentRichEditor(uid,expectedOrigin,value){
   const el=find(document);if(!el)return {error:"AGENT_SNAPSHOT_STALE"};
   return {domVerified:el.textContent===value,websitePersisted:false};
 }
+
+
+// Some framework editors commit after Input.insertText returns. Check the
+// actual page DOM on bounded retries; never claim a successful website save
+// from trusted input delivery alone.
+export async function awaitVerifiedAgentRichEditorCommit(check) {
+  for (const waitMs of [0, 60, 140, 280]) {
+    if (waitMs) await new Promise(resolve => setTimeout(resolve, waitMs));
+    const result = await check();
+    if (result?.error) throw Error(result.error);
+    if (result?.domVerified === true) return result;
+  }
+  throw Error("EDITOR_FRAMEWORK_UPDATE_NOT_CONFIRMED");
+}

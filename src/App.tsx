@@ -1,3 +1,4 @@
+import {WorkstreamObservationPanel} from "./permissions/WorkstreamObservationPanel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { reconcileCustomTunnelFeedback } from "./connection-recovery-feedback";
 import {
@@ -1982,6 +1983,7 @@ export default function App() {
           <RuntimePermissionCenter approvals={liveApprovals??snapshot?.approvals} access={runtimeAccess}
             endpoint={snapshot?.runtimeEndpoint} onApprove={approveRuntimeApproval}
             onDeny={denyRuntimeApproval} />
+          <WorkstreamObservationPanel/>
           <section className="panel settings-panel folder-settings">
             <div className="panel-heading">
               <div><span className="eyebrow">FILES & FOLDERS</span><h3>{env?.platform === "win32" && env?.isPackaged === false ? "Requested folders (Windows DEV)" : "Folders OWL can access"}</h3></div>

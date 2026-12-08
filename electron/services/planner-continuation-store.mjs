@@ -395,6 +395,7 @@ export class PlannerContinuationStore {
       schemaVersion: 1,
       workstreamId: ownerId,
       implicit: true,
+      observationPrincipal: owner.workstream?.observationPrincipal ?? (owner.workstream ? null : input.observationPrincipal ?? null),
       status: "active",
       goal: input.goal ?? "Interactive OWL session",
       label: input.label ?? clientLabel ?? null,
@@ -428,6 +429,7 @@ export class PlannerContinuationStore {
     owner.workstream = {
       schemaVersion: 1,
       workstreamId: ownerId,
+      observationPrincipal: input.observationPrincipal ?? null,
       status: input.status ?? "active",
       goal: input.goal,
       missionContract: missionContract(input, now),

@@ -16,6 +16,8 @@ export function prepareTrustedTextField(uid,expectedOrigin){
   };
   const wrapper=seek(document);
   if(!wrapper)return {error:"AGENT_SNAPSHOT_STALE"};
+  const observed=globalThis[Symbol.for("owl.native.cursor.identity")]?.observed;
+  if(observed&&observed.get(uid)!==wrapper)return {error:"AGENT_SNAPSHOT_STALE"};
   const visible=el=>{
     const style=getComputedStyle(el),box=el.getBoundingClientRect();
     return style.display!=="none"&&style.visibility!=="hidden"&&
@@ -166,6 +168,8 @@ export function locateTrustedTextActivation(uid,expectedOrigin){
   };
   const el=locate(document);
   if(!el)return {error:"AGENT_SNAPSHOT_STALE"};
+  const observed=globalThis[Symbol.for("owl.native.cursor.identity")]?.observed;
+  if(observed&&observed.get(uid)!==el)return {error:"AGENT_SNAPSHOT_STALE"};
   const role=el.getAttribute("role")||"";
   if(!["textbox","combobox","searchbox"].includes(role) &&
      !el.hasAttribute("aria-autocomplete")&&!el.hasAttribute("aria-placeholder")&&

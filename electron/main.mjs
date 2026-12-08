@@ -1,3 +1,4 @@
+import {createObservationScope,observationPrincipal} from "./services/workstream-observation.mjs";
 import { createHealthHysteresis } from "./services/health-hysteresis.mjs";
 import { activeManagedProcessCount } from "./services/usage-process-count.mjs";
 import os from "node:os";
@@ -1917,6 +1918,50 @@ function registerIpc() {
       mcpPort: store.getSettings().mcpPort,
     }),
   );
+  const localObservationCandidates=async()=>{
+    const principal=observationPrincipal(await runtimeClient().runtimeAccess());
+    if(!principal)throw new Error("OBSERVATION_REQUIRES_SIGNED_ACCOUNT_LEASE");
+    const candidates=externalConnectionHostEnabled
+      ?await connectionHostClient.observationCandidates()
+      :plannerContinuationStore.observation.candidates(principal);
+    return {principal,candidates};
+  };
+  ipcMain.handle("observation:list",async(event)=>{
+    if(event.sender!==mainWindow?.webContents)throw new Error("OBSERVATION_NOT_AUTHORIZED");
+    return (await localObservationCandidates()).candidates;
+  });
+  ipcMain.handle("observation:approve",async(event,observer,targets)=>{
+    if(event.sender!==mainWindow?.webContents||!Array.isArray(targets)||targets.length<1||targets.length>256)
+      throw new Error("OBSERVATION_NOT_AUTHORIZED");
+    const {principal,candidates}=await localObservationCandidates();
+    const byId=new Map(candidates.map(c=>[c.id,c]));
+    if(!byId.has(observer)||!targets.every(id=>byId.has(id)))throw new Error("OBSERVATION_SCOPE_INVALID");
+    const scope=createObservationScope(observer,targets,principal);
+    const selected=targets.map(id=>byId.get(id).label+" ["+id.slice(-8)+"]");
+    const {response}=await dialog.showMessageBox(mainWindow,{
+      type:"question",title:"Read-only observation",message:"Allow this workstream to observe the selected local workstreams for one hour?",
+      detail:"Observer: "+byId.get(observer).label+"\nTargets: "+selected.join(", ")+"\nOnly redacted status and resource evidence. No task control or transfer.",
+      buttons:["Cancel","Allow observation"],defaultId:0,cancelId:0});
+    if(response!==1)return {authorized:false};
+    if(observationPrincipal(await runtimeClient().runtimeAccess())!==principal)throw new Error("OBSERVATION_ACCOUNT_CHANGED");
+    // The pinned Runtime key must validate the scope before the grant is persisted.
+    if(!store.getHumanApprovalPublicKey())throw new Error("OBSERVATION_SIGNER_NOT_CONFIGURED");
+    const grant={scope,signature:store.signObservationScope(scope)};
+    const result=externalConnectionHostEnabled?await connectionHostClient.approveObservation(grant):
+      await plannerContinuationStore.observation.approve(grant,new RuntimeHttpClient({
+        baseUrl:effectiveRuntimeBaseUrl(),sessionId:observer,token:runtimeToken()}));
+    record("info","desktop","Read-only workstream observation approved",{targetCount:targets.length});
+    return result;
+  });
+  ipcMain.handle("observation:revoke",async(event,observer)=>{
+    if(event.sender!==mainWindow?.webContents)throw new Error("OBSERVATION_NOT_AUTHORIZED");
+    const principal=observationPrincipal(await runtimeClient().runtimeAccess());
+    if(!principal)throw new Error("OBSERVATION_NOT_AUTHORIZED");
+    const result=externalConnectionHostEnabled?await connectionHostClient.revokeObservation(observer):
+      plannerContinuationStore.observation.revoke(observer,principal);
+    record("info","desktop","Read-only workstream observation revoked",{revoked:result.revoked});
+    return result;
+  });
   ipcMain.handle("mission:review:list", async () =>
     externalConnectionHostEnabled
       ? await connectionHostClient.missionReviews()

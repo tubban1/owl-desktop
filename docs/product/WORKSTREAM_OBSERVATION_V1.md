@@ -1,40 +1,21 @@
-# Local workstream observation — review candidate
+# Signed local workstream observation
 
-Status: **not production-ready**. This is the first local vertical slice of the global observation mission, not a multi-device implementation.
+Status: candidate, not production release. Runtime PR #43 and Desktop PR #129 together implement the local observation boundary.
 
-## Evidence from existing architecture
+## Existing architecture and boundary
 
-- PlannerContinuationStore already persists interactive workstream and tool-outcome metadata; its local Monitor summary is not a scoped public observer interface.
-- Runtime tasks.list covers persistent tasks, not interactive calls. Runtime listPersistentTasks reads/decrypts task records and can trigger interruption recovery. It is not a read-only high-frequency index.
-- Desktop orchestration_snapshot is recovery-oriented; get_audit_log is a separate Runtime diagnostics projection.
-- Existing workstream IDs can bind and resume execution. Do not publish them as observation identifiers. Existing Runtime task mutation and legacy diagnostic paths need a dedicated principal/ownership audit before a global observer rollout.
+PlannerContinuationStore is the source of interactive workstream and tool-outcome metadata. Runtime task/process/lease records remain authoritative persisted execution evidence. The Runtime observation index hydrates once per store root and updates only after successful record writes/deletes; it does not read full logs for queries. It is process-local, not a cross-process or cloud index. Current records may be persisted evidence rather than verified live OS execution. Workstream in-flight calls are live handler observations, while status/counts may be planner-reported. Do not infer active execution from an active planner status alone.
 
-## MCP contract
+## MCP usage
 
-workstream_observe is a bounded read-only projection with an independent local operator grant. No grant is created by the MCP tool. The exact permitted observer is an explicitly created workstream capability; authorized targets are an explicit bounded list. The operator grant is consulted on every query, including expiry and revocation. Observation references are keyed HMACs bound to the observer, not executable IDs. The tool does not return raw workstream/task IDs, goal text, labels, commands, arguments, paths, outputs, passwords, tokens, or arbitrary logs. It returns planner-reported counts/status and separately actual in-flight MCP call facts, known tool names and bounded persisted outcomes. Active-only means a live MCP handler is observed; absence is not proof that durable Runtime work is idle.
+Open a stable workstream, then in Desktop Settings > Local workstream observation select that observer and the target workstreams and explicitly confirm a one-hour read-only grant. Only current signed-account-bound workstreams are selectable. Existing unknown historical owners are excluded, not reassigned. The grant is Ed25519 signed with the existing OS-encrypted Desktop approval key and validated against the Runtime startup-pinned key and actual current device/account lease. No MCP tool can create a grant. Windows uses the same signature check, not unsigned ACL-based grants. A mismatched or unavailable signed account denies access to bound records.
 
-Queries are limited to 256 authorized targets, up to 100 rows per page and 12 recent/in-flight entries per row. A timestamp/ref cursor supports best-effort keyset paging of a changing dataset, not an immutable snapshot or guaranteed lossless event stream. updated_after is a polling filter, not a monotonic event cursor. No full log scanning; reuse the hot continuation snapshot and an in-memory set of active calls. The original store still rewrites its durable snapshot as before. A restart clears in-flight facts, not persisted outcomes.
+Call workstream_observe with own workstream_id. kind=workstream (default) returns safe planner counters/status, live tool names, bounded recent outcomes; kind=task/process/lease returns persisted execution records, step counts, resource references, and bounded incremental event cursor. Filters include status, active_only, updated_after, observation_ref, cursor, limit; client_kind only for workstream, after_event only Runtime kinds. Runtime pagination cursor is encrypted and scoped to the grant and filters. The 2048 event ring resets across restart; requery the current snapshot on resetRequired. Pagination is best-effort across mutations, not an immutable snapshot. Observation refs are HMACs scoped to the observer and grant, not executable owner/task/process IDs. No arbitrary goal/label text, raw IDs, paths, commands, parameters, results, logs, or credentials are included.
 
-## Local operator grant (review/testing only)
+Revocation removes local grant and rejects an in-flight query result if the grant changed. Direct Runtime bearer API is a privileged internal boundary; a copied signed grant and privileged Runtime bearer could be used until expiry. Grant JSON is a trusted host-owned file, not a public operator editing interface. Runtime audit records contain outcome/duration only, not scope or query. No production grant is created by tests. A host with compromised OS account or privileged internal API credentials is not an isolation boundary.
 
-Place workstream-observation-grants.json next to planner-continuation.json in the Desktop state directory. POSIX file must be owned by the host user, mode 0600, regular and not a symbolic link. Use a randomly generated 32-byte hexadecimal HMAC key; never disclose it or grant-file contents through MCP. The JSON shape is:
+## Validation
 
-```json
-{
-  "version": 1,
-  "key": "<64 random hex characters>",
-  "grants": [{
-    "observerOwnerId": "<explicit observer workstream ID>",
-    "targetOwnerIds": ["<explicit approved target owner ID>"],
-    "expiresAt": "2099-01-01T00:00:00.000Z"
-  }]
-}
-```
+Mac actual isolated Runtime and Desktop HTTP/MCP integration: three independent official SDK clients; actual signed account lease; 51 checks, actual task state change, managed process, workspace conflict, cross-tenant denial, owner mutation refusal, observation ref equality and revocation. Runtime typecheck, HTTP client, orchestration, process control, concurrency regressions passed. Desktop targeted tests and actual SDK catalog 154 tools, TypeScript and build passed.
 
-This file is an operator-only prototype, not a substitute for Desktop UI consent or independently authenticated account/tenant binding. Do not enable it in production until the operator-only control boundary is verified against all agent shell/filesystem access modes. Windows fails closed until an ACL-backed grant path is implemented.
-
-## Validation and remaining gates
-
-Targeted Mac test run: 29 passed, one Windows-only case skipped (7 test files, exit 0). Actual SDK tools/list fingerprint checked (152 definitions). Real isolated HTTP MCP clients exercise concurrent observation, denial, and non-bindable references, with a test-double Runtime backend. This is not evidence of two actual ChatGPT sessions or a production device federation.
-
-Outstanding: Runtime incremental task/process/lease index, trusted authenticated principal binding and mutation audit, safe project/goal/phase metadata, durable event cursor/subscription, Windows ACL/consent path, Cloud/Worker federation with account-scoped transport and freshness, resource conflict projections, full regression and performance baseline, real two-chat/two-device acceptance and coordinated deployment. Do not merge or activate this candidate as completion of the global mission. No production grant, code deployment or service restart was performed.
+Outstanding release gates: multi-device Cloud/Worker observation federation, actual two independent ChatGPT conversation production acceptance, production coordinated release; cross-process index coherence, durable event log, safe rich metadata and broader large-history performance. Do not treat local integration as production global deployment. No service restart was performed.

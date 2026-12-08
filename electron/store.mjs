@@ -28,6 +28,7 @@ export class DesktopStore {
   ensureHumanApprovalSigner(){return this.approvalSigner.provision();}
   signHumanApproval(approval){return this.approvalSigner.signApproval(approval);}
 
+  signObservationScope(scope){return this.approvalSigner.signObservation(scope);}
   signMissionScope(scope){return this.approvalSigner.signMission(scope);}
 
   getSettings() {

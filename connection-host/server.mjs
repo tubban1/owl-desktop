@@ -1,3 +1,5 @@
+import {RuntimeHttpClient} from "../electron/runtime-http-client.mjs";
+import {observationPrincipal} from "../electron/services/workstream-observation.mjs";
 import express from "express";
 import os from "node:os";
 import path from "node:path";
@@ -279,6 +281,29 @@ app.get("/health", (_req, res) => {
     },
     eventCursor: eventSequence,
   });
+});
+
+// Privileged local Desktop control plane, never an MCP tool.
+const observationRuntime=(sessionId)=>new RuntimeHttpClient({baseUrl:runtimeBaseUrl,sessionId,token:runtimeToken});
+app.get("/observation/candidates",async(_req,res)=>{
+  try{
+    const principal=observationPrincipal(await observationRuntime("desktop:observation").runtimeAccess());
+    res.json({ok:true,result:plannerContinuation.observation.candidates(principal)});
+  }catch{res.status(403).json({ok:false,error:{code:"OBSERVATION_NOT_AUTHORIZED"}});}
+});
+app.post("/observation/grants",async(req,res)=>{
+  try{
+    const grant=req.body;
+    const result=await plannerContinuation.observation.approve(grant,observationRuntime(grant?.scope?.observerOwnerId));
+    res.json({ok:true,result});
+  }catch{res.status(403).json({ok:false,error:{code:"OBSERVATION_NOT_AUTHORIZED"}});}
+});
+app.post("/observation/revoke",async(req,res)=>{
+  try{
+    const principal=observationPrincipal(await observationRuntime("desktop:observation").runtimeAccess());
+    if(!principal)throw new Error("OBSERVATION_NOT_AUTHORIZED");
+    res.json({ok:true,result:plannerContinuation.observation.revoke(req.body?.observerOwnerId,principal)});
+  }catch{res.status(403).json({ok:false,error:{code:"OBSERVATION_NOT_AUTHORIZED"}});}
 });
 
 app.get("/missions/reviews", (_req, res) => {
