@@ -5,7 +5,7 @@ import {describeTool,suggestToolProfiles,summarizeToolDomains} from "../shared/t
 describe("shared MCP tool presentation governance",()=>{
  it("uses live registered SDK tools as its canonical inventory",()=>{
   const server=createOwlMcpServer();const a=toolRegistrySnapshot(server,{goal:"edit git repository files",includeTools:true});
-  expect(a.count).toBe(153);expect(toolRegistrySnapshot(server,{goal:"browser",includeTools:true}).tools.some(t=>t.id==="browser_agent_select_option")).toBe(true);expect(a.namesSha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(a.count).toBe(154);expect(toolRegistrySnapshot(server,{goal:"browser",includeTools:true}).tools.some(t=>t.id==="browser_agent_select_option")).toBe(true);expect(a.namesSha256).toMatch(/^[0-9a-f]{64}$/);
   expect(a.profileCounts.core).toBeGreaterThan(0);expect(a.executionCoverage.runtimePrimitive).toBeGreaterThan(20);
   expect(a.tools.some(t=>t.id==="git_status")).toBe(true);
   expect(a.tools.some(t=>t.id.startsWith("browser_companion_"))).toBe(false);

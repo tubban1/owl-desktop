@@ -57,5 +57,15 @@ export function createHumanApprovalSigner({root,secureStorage}){
   const key=createPrivateKey({key:Buffer.from(privateB64,"base64"),format:"der",type:"pkcs8"});
   return sign(null,Buffer.from(missionApprovalMessage(scope),"utf8"),key).toString("base64");
  };
- return {publicKey,provision,signApproval,signMission};
+ const signObservation=(scope)=>{
+  if(!secureStorage.isEncryptionAvailable())throw new Error("OBSERVATION_SIGNER_OS_ENCRYPTION_REQUIRED");
+  if(scope?.domain!=="OWL_OBSERVATION_GRANT_V1"||!scope.observerOwnerId||!scope.targetOwnerIds?.length||
+    !/^[0-9a-f]{64}$/.test(scope.principalBinding??"")||Date.parse(scope.expiresAt)<=Date.now())
+    throw new Error("OBSERVATION_SCOPE_INVALID");
+  const row=read();if(!row)throw new Error("HUMAN_SIGNER_NOT_PROVISIONED");
+  const privateB64=secureStorage.decryptString(Buffer.from(row.encrypted,"base64"));
+  const key=createPrivateKey({key:Buffer.from(privateB64,"base64"),format:"der",type:"pkcs8"});
+  return sign(null,Buffer.from(JSON.stringify(scope),"utf8"),key).toString("base64");
+ };
+ return {publicKey,provision,signApproval,signMission,signObservation};
 }

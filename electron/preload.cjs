@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld("owlDesktop", {
   listActivity: () => ipcRenderer.invoke("desktop:activity:list"),
   statistics: () => ipcRenderer.invoke("desktop:statistics"),
   refreshRuntime: (options) => ipcRenderer.invoke("runtime:refresh", options),
+  listObservationWorkstreams:()=>ipcRenderer.invoke("observation:list"),
+  grantObservation:(observer,targets)=>ipcRenderer.invoke("observation:approve",observer,targets),
+  revokeObservation:(observer)=>ipcRenderer.invoke("observation:revoke",observer),
   listMissionReviews: () => ipcRenderer.invoke("mission:review:list"),
   approveMission: (workstreamId, confirmation) =>
     ipcRenderer.invoke("mission:review:approve", workstreamId, confirmation),

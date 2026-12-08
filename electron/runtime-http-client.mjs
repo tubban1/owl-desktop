@@ -68,6 +68,19 @@ export class RuntimeHttpClient {
     }
   }
 
+  async observe(request) {
+    const response=await fetch(this.baseUrl+"/runtime/v0.1/observation",{
+      method:"POST",headers:{"content-type":"application/json","x-owl-session-id":this.sessionId,
+        ...(this.token?{authorization:"Bearer "+this.token}:{})},
+      body:JSON.stringify(request),signal:AbortSignal.timeout(10000)});
+    const payload=await response.json().catch(()=>null);
+    if(!response.ok||payload?.ok!==true){
+      const code=payload?.error?.code??"OBSERVATION_UNAVAILABLE";
+      throw Object.assign(new Error(code),{code});
+    }
+    return payload.result;
+  }
+
   async info() {
     const info = await this.invoke("info");
     return { ...info, transport: "http" };

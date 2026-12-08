@@ -43,6 +43,9 @@ declare global {
       statistics(): Promise<import("./statistics/statisticsModel").UsageStatisticsSnapshot>;
       refreshRuntime(options?: { quiet?: boolean; detailedMcp?: boolean }): Promise<RuntimeSnapshot>;
       listRuntimeApprovals(): Promise<unknown>;
+      listObservationWorkstreams(): Promise<Array<{id:string;label:string;kind:string;status:string;updatedAt:string}>>;
+      grantObservation(observer:string,targets:string[]):Promise<{authorized:boolean;expiresAt?:string;targetCount?:number}>;
+      revokeObservation(observer:string):Promise<{revoked:boolean}>;
       listMissionReviews(): Promise<Array<{
         workstreamId: string;
         goal: string;

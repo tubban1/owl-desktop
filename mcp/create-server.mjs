@@ -1,3 +1,4 @@
+import {observationPrincipal} from "../electron/services/workstream-observation.mjs";
 import { safeMcpErrorCode } from "./tool-error-code.mjs";
 import { diagnoseTaskContinuity } from "../shared/task-continuity.mjs";
 import { createHash } from "node:crypto";
@@ -456,6 +457,7 @@ const WORKSTREAM_META_TOOLS = new Set([
   "workstream_open",
   "workstream_progress",
   "workstream_status",
+  "workstream_observe",
   "workstream_complete",
   "planner_checkpoint",
   "planner_checkpoint_status",
@@ -473,7 +475,7 @@ const WORKSTREAM_RECOVERY_READ_TOOLS = new Set([
   "get_audit_log","router_catalog","list_directory","read_file","read_document","file_info",
   "search_files","read_multiple_files","list_directory_tree","git_status",
   "git_diff","git_log","list_processes","get_process_output","task_list",
-  "task_status","orchestration_snapshot","remote_task_status","device_list",
+  "task_status","orchestration_snapshot","workstream_observe","remote_task_status","device_list",
   "device_commands","agent_requests_status","agent_requests_list",
   "browser_list_tabs","browser_snapshot","desktop_frontmost_app",
 ]);
@@ -577,7 +579,7 @@ function isContinuityCompatibilitySkill(toolName, args = {}) {
   );
 }
 
-function ensureImplicitWorkstream(context, toolName, args = {}) {
+async function ensureImplicitWorkstream(context, toolName, args = {}) {
   if (
     toolName === "workstream_open" ||
     CONTINUITY_DISCOVERY_TOOLS.has(toolName) ||
@@ -588,7 +590,10 @@ function ensureImplicitWorkstream(context, toolName, args = {}) {
   ) return null;
   const store = context.plannerContinuation;
   if (!store?.ensureImplicitWorkstream) return null;
+  const existing=store.get(context.runtimeSessionId)?.workstream;
+  const principal=existing?null:observationPrincipal(await runtimeClient().runtimeAccess().catch(()=>null));
   return store.ensureImplicitWorkstream(context.runtimeSessionId, {
+    observationPrincipal:principal,
     clientKind: context.clientKind ?? "chatgpt",
     clientLabel: context.clientLabel ?? null,
     goal: "Interactive OWL session",
@@ -609,6 +614,7 @@ function recordConversationContinuity(
   responseTelemetry,
   step = null,
 ) {
+  if(toolName==="workstream_observe"||context.observationAccountDenied)return null;
   const store = context.plannerContinuation;
   const traffic = {
     tool: toolName,
@@ -830,7 +836,7 @@ function tool(server, name, description, schema, annotations, handler) {
       } = rawArgs ?? {};
       if (name !== "workstream_open") {
         bindRequestedWorkstream(context, workstreamId);
-        ensureImplicitWorkstream(context, name, args);
+        await ensureImplicitWorkstream(context, name, args);
       }
       const started = Date.now();
       const interactionId = `${context.runtimeRequestId}:${name}`;
@@ -861,7 +867,15 @@ function tool(server, name, description, schema, annotations, handler) {
         status: "running",
         payload: requestTelemetry.preview,
       });
+      let endObservation;
       try {
+        const binding=context.plannerContinuation?.get?.(context.runtimeSessionId)?.workstream?.observationPrincipal;
+        if(binding&&name!=="workstream_open"&&name!=="workstream_observe"&&
+          binding!==observationPrincipal(await runtimeClient().runtimeAccess().catch(()=>null))){
+          context.observationAccountDenied=true;
+          throw Object.assign(new Error("WORKSTREAM_ACCOUNT_MISMATCH"),{code:"WORKSTREAM_ACCOUNT_MISMATCH"});
+        }
+        endObservation=!WORKSTREAM_META_TOOLS.has(name)?context.plannerContinuation?.observation?.begin(context.runtimeSessionId,name):undefined;
         requireProgressBoundary(context, name, args);
         // Agent execution authority comes from the connected OWL Runtime's
         // existing user-configured permissions (On/Off/Ask). A planner
@@ -989,6 +1003,8 @@ function tool(server, name, description, schema, annotations, handler) {
           },
         );
         return fail(error);
+      } finally {
+        endObservation?.();
       }
     },
   );
@@ -3283,7 +3299,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       idempotentHint: false,
       openWorldHint: false,
     },
-    ({
+    async ({
       goal,
       mission_contract,
       label,
@@ -3297,13 +3313,17 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       const context = currentMcpRequestContext();
       const store = plannerContinuation();
       const clientKind = client_kind ?? "chatgpt";
+      const principal=observationPrincipal(await runtimeClient().runtimeAccess().catch(()=>null));
+      const priorBinding=resume_workstream_id?store.get(resume_workstream_id)?.workstream?.observationPrincipal:null;
+      if(priorBinding&&priorBinding!==principal)
+        throw Object.assign(new Error("WORKSTREAM_ACCOUNT_MISMATCH"),{code:"WORKSTREAM_ACCOUNT_MISMATCH"});
       const owner = resume_workstream_id
         ? store.resumeWorkstream(resume_workstream_id, {
             clientKind,
             clientLabel: label ?? null,
           })
         : store.openWorkstream({
-            goal,
+            goal, observationPrincipal:principal,
             ...(mission_contract ? { missionContract: {
               allowedRepositories: mission_contract.allowed_repositories,
               prohibitedChanges: mission_contract.prohibited_changes,
@@ -3808,6 +3828,31 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
         handoff_id,
         context.runtimeSessionId,
       );
+    },
+  );
+
+  tool(
+    server,
+    "workstream_observe",
+    "Read local workstream, durable task, managed process and workspace lease observations under a signed human grant. Use kind=workstream for live MCP activity, or task/process/lease for persisted Runtime records and event cursors. No execution authority, raw IDs, arguments, results or cross-device coverage.",
+    {
+      kind:z.enum(["workstream","task","process","lease"]).optional(),
+      after_event:z.string().max(512).optional(),
+      observation_ref: z.string().regex(/^observe:[0-9a-f]{64}$/).optional(),
+      status: z.enum(["active","waiting_runtime","waiting_user","waiting_external","completed","archived","pending","running","paused","waiting_approval","blocked","failed","cancelled","terminating","exited","lost","recorded","unknown"]).optional(),
+      client_kind: z.enum(["chatgpt","worker","cloud","desktop","agent","mcp"]).optional(),
+      active_only: z.boolean().optional(),
+      updated_after: z.string().datetime().optional(),
+      cursor: z.string().max(512).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    },
+    {title:"Observe Granted Workstreams",readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+    (args) => {
+      const context=currentMcpRequestContext();
+      const observation=context.plannerContinuation?.observation;
+      if (!context.ownerStable || !observation)
+        throw Object.assign(new Error("OBSERVATION_NOT_AUTHORIZED"),{code:"OBSERVATION_NOT_AUTHORIZED"});
+      return observation.query(context.runtimeSessionId,args,new Set(Object.keys(server._registeredTools)),runtimeClient());
     },
   );
 
