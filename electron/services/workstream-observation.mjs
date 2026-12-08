@@ -96,6 +96,7 @@ export class WorkstreamObservation {
     this.now = now;
     this.platform = platform;
     this.inFlight = new Map();
+    this.grantRevision = 0;
   }
   // In-memory execution facts; no additional write on the ordinary call path.
   // A process restart clears in-flight facts rather than inventing activity.
@@ -122,16 +123,19 @@ export class WorkstreamObservation {
     if(!validScope(scope,this.now()))throw denied();
     const owners=new Set(this.candidates(scope.principalBinding).map(o=>o.id));
     if(!owners.has(scope.observerOwnerId)||!scope.targetOwnerIds.every(id=>owners.has(id)))throw denied();
+    const revision=this.grantRevision;
     const result=await runtime.observe({...grant,validateOnly:true});
-    if(result?.authorized!==true)throw denied();
+    if(result?.authorized!==true || this.grantRevision!==revision || !validScope(scope,this.now()))throw denied();
     const grants=readGrants(this.grantFile).filter(g=>validScope(g.scope,this.now())&&g.scope.observerOwnerId!==scope.observerOwnerId);
     grants.push(grant);writeGrants(this.grantFile,grants);
+    this.grantRevision++;
     return {authorized:true,expiresAt:scope.expiresAt,targetCount:scope.targetOwnerIds.length};
   }
   revoke(observer,principal) {
     const grants=readGrants(this.grantFile);
     const remaining=grants.filter(g=>!(g?.scope?.observerOwnerId===observer&&g.scope.principalBinding===principal));
-    writeGrants(this.grantFile,remaining);return {revoked:remaining.length!==grants.length};
+    writeGrants(this.grantFile,remaining);this.grantRevision++;
+    return {revoked:remaining.length!==grants.length};
   }
   async query(observer, options = {}, knownTools = new Set(), runtime) {
     const grant=readGrant(this.grantFile,observer,this.now());

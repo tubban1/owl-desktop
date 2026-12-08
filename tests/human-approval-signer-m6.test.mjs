@@ -45,3 +45,20 @@ describe("OS-backed human proof bridge",()=>{
   }finally{fs.rmSync(root,{recursive:true,force:true});}
  });
 });
+
+it("signs exact observation scope and rejects scope tampering",()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"owl-observation-signer-"));
+ try{
+  const signer=createHumanApprovalSigner({root,secureStorage});
+  const key=signer.provision();
+  const scope={domain:"OWL_OBSERVATION_GRANT_V1",observerOwnerId:"owl-workstream:11111111-1111-4111-8111-111111111111",
+    targetOwnerIds:["owl-workstream:22222222-2222-4222-8222-222222222222"],
+    issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+3600000).toISOString(),
+    referenceKey:"a".repeat(64),principalBinding:"b".repeat(64)};
+  const sig=Buffer.from(signer.signObservation(scope),"base64");
+  const publicKey=createPublicKey({key:Buffer.from(key,"base64"),type:"spki",format:"der"});
+  expect(verify(null,Buffer.from(JSON.stringify(scope)),publicKey,sig)).toBe(true);
+  expect(verify(null,Buffer.from(JSON.stringify({...scope,targetOwnerIds:[scope.observerOwnerId]})),publicKey,sig)).toBe(false);
+  expect(()=>signer.signObservation({...scope,expiresAt:"2000-01-01T00:00:00Z"})).toThrow(/OBSERVATION_SCOPE_INVALID/);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

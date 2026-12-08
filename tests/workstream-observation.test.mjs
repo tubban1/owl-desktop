@@ -158,3 +158,14 @@ it("rejects altered signed grants and revocation during the Runtime request",asy
     f.store.observation.revoke(a,f.principal);return {authorized:true};
   }})).rejects.toThrow("OBSERVATION_NOT_AUTHORIZED");
 });
+
+it("revocation cannot be undone by a pending approval verification",async()=>{
+  const f=fixture(),a=f.open(),b=f.open();
+  let release;
+  const gate=new Promise(r=>release=r);
+  const pending=f.store.observation.approve(f.signed(a,[b]),{observe:async()=>{await gate;return {authorized:true};}});
+  f.store.observation.revoke(a,f.principal);
+  release();
+  await expect(pending).rejects.toThrow("OBSERVATION_NOT_AUTHORIZED");
+  await expect(f.query(a)).rejects.toThrow("OBSERVATION_NOT_AUTHORIZED");
+});
