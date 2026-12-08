@@ -6,13 +6,10 @@ import os from "node:os";
 import {fileURLToPath} from "node:url";
 
 export const EXTENSION_ID="dolpahioegolmcedoebnmebbgfpoiace";
-const ASSETS=[
-  "manifest.json","build-identity.generated.mjs","service-worker.mjs","agent-executor.mjs",
-  "download-workflow.mjs","p2-capabilities.mjs","p2-interactions.mjs",
-  "file-inputs.mjs","file-drop-zone.mjs","rich-editor.mjs","virtual-cursor.mjs",
-  "form-controls.mjs","trusted-text-field.mjs","popup.html","popup.mjs",
-  "icons/icon16.png","icons/icon32.png","icons/icon48.png","icons/icon128.png"
-];
+import {EXTENSION_SOURCE_FILES} from "../../chrome-agent-native/build-attestation.mjs";
+export const ASSETS=[...EXTENSION_SOURCE_FILES,"build-identity.generated.mjs",
+  "icons/icon16.png","icons/icon32.png","icons/icon48.png","icons/icon128.png"];
+
 const read=async p=>fs.readFile(p).catch(()=>null);
 
 export async function auditAgentBrowserInstall({

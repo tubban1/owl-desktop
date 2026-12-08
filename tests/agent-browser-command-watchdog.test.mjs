@@ -34,6 +34,8 @@ describe("Native command deadline and worker recovery",()=>{
     const chrome={
       runtime:{
         connectNative:()=>port,
+        getManifest:()=>({version:"0.0.0"}),
+        getURL:file=>"chrome-extension://fixture/"+file,
         reload:()=>{reloads++},
         onInstalled:{addListener(){}},onStartup:{addListener(){}},
         onMessage:{addListener(){}}
