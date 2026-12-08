@@ -148,8 +148,8 @@ export function createNativeAgentExecutor(chrome,storage,buildIdentity=null,sour
   async function current(owner,args={},requireSelected=true){
     const state=await read();
     const tabId=args.tabId??state.selected[owner];
-    if(!Number.isInteger(tabId)||state.owned[tabId]?.owner!==owner)
-      throw Error("AGENT_TAB_NOT_OWNED");
+    if(!Number.isInteger(tabId))throw Error("AGENT_TAB_NOT_SELECTED");
+    if(state.owned[tabId]?.owner!==owner)throw Error("AGENT_TAB_NOT_OWNED");
     let tab;
     try{tab=await chrome.tabs.get(tabId);}
     catch{const binding=state.owned[tabId];delete state.owned[tabId];restoreSelection(state,owner,tabId,binding);await save(state);throw Error("AGENT_TAB_CLOSED");}

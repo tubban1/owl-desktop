@@ -9,7 +9,7 @@ describe("P2 owner-isolated capability probe",()=>{
     const chrome={tabs:{query:async()=>[],create:async o=>({id:17,url:o.url}),get:async id=>({id,url:"https://example.org"})},scripting:{executeScript:async ({func})=>{probeCalls++;expect(func).toBe(inspectP2Capabilities);return [{result:{origin:"https://example.org",counts:{frames:0}}}];}}};
     const x=createNativeAgentExecutor(chrome,storage);
     await x.run({owner:"owner-A",op:"open",args:{url:"https://example.org"}});
-    await expect(x.run({owner:"owner-B",op:"p2_capabilities"})).rejects.toThrow("AGENT_TAB_NOT_OWNED");
+    await expect(x.run({owner:"owner-B",op:"p2_capabilities"})).rejects.toThrow("AGENT_TAB_NOT_SELECTED");
     expect(probeCalls).toBe(0);
     expect(await x.run({owner:"owner-A",op:"p2_capabilities"})).toMatchObject({pageId:17,origin:"https://example.org",counts:{frames:0}});
     expect(probeCalls).toBe(1);

@@ -41,9 +41,16 @@ export async function startNativeMessagingBroker({
     return await new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{
         counts.timedOut++;
+        const pending=outstanding.get(id);
+        const dispatched=Number.isFinite(pending?.dispatchedAt);
+        const phase=pending?.acked?"result":dispatched?"ack":"queue";
+        const code=phase==="result"?"NATIVE_EXTENSION_RESULT_TIMEOUT":
+          phase==="ack"?"NATIVE_EXTENSION_ACK_TIMEOUT":"NATIVE_EXTENSION_QUEUE_TIMEOUT";
         outstanding.delete(id);
         const n=queue.findIndex(x=>x.id===id);if(n>=0)queue.splice(n,1);
-        reject(new Error("NATIVE_EXTENSION_ACTION_TIMEOUT"));
+        // Once polled by Native Host, the action may already have happened.
+        // Never infer a failed side effect or replay the action automatically.
+        reject(Object.assign(new Error(code),{code,browserDeliveryPhase:phase,outcomeUncertain:dispatched}));
       },deadlineMs);
       timer.unref?.();
       outstanding.set(id,{resolve,reject,timer,owner});

@@ -203,7 +203,7 @@ describe("Agent-owned browser upload",()=>{
   const x=fakeExtension(),agent=createNativeAgentExecutor(x.chrome,x.storage);
   await agent.run({owner:OWNER,op:"open",args:{url:SITE+"/upload"}});
   const files=[{stagedPath:"/tmp/photo.png",filename:"photo.png"}];
-  await expect(agent.run({owner:"owl-foreign",op:"upload_file",args:{pageId:77,inputUid:"owl-file-0",origin:SITE,files}})).rejects.toThrow("AGENT_TAB_NOT_OWNED");
+  await expect(agent.run({owner:"owl-foreign",op:"upload_file",args:{pageId:77,inputUid:"owl-file-0",origin:SITE,files}})).rejects.toThrow("AGENT_TAB_NOT_SELECTED");
   await expect(agent.run({owner:OWNER,op:"upload_file",args:{pageId:78,inputUid:"owl-file-0",origin:SITE,files}})).rejects.toThrow("UPLOAD_ARGUMENTS_INVALID");
   await expect(agent.run({owner:OWNER,op:"upload_file",args:{pageId:77,inputUid:"owl-file-0",origin:"https://wrong.example",files}})).rejects.toThrow("UPLOAD_ORIGIN_CHANGED");
   expect(x.calls.filter(c=>c.name==="attach")).toHaveLength(0);

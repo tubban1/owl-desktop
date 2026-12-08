@@ -109,7 +109,7 @@ describe("Agent Browser custom text fields in owner-isolated Chrome",()=>{
     const {agent,calls}=harness();
     await agent.run({owner:"owner-A",op:"open",args:{url}});
     await expect(agent.run({owner:"owner-B",op:"fill",args:{uid:"owl-agent-5",value:"foo"}}))
-      .rejects.toThrow("AGENT_TAB_NOT_OWNED");
+      .rejects.toThrow("AGENT_TAB_NOT_SELECTED");
     expect(calls).toHaveLength(0);
   });
   it("fails closed for failed preparation and never attaches debugger",async()=>{

@@ -50,7 +50,7 @@ export function resolveOwnerIdentity(
     return {
       runtimeSessionId: `owl-owner:${digest(explicit)}`,
       stable: true,
-      source: "explicit-header",
+      source: explicit.startsWith("cloud-call:") ? "cloud-call" : "explicit-header",
       ...clientMetadata(headers, "chatgpt"),
     };
   }

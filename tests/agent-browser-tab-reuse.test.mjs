@@ -63,7 +63,7 @@ describe("Agent Browser foreground control and exact-URL tab reuse",()=>{
     expect(result).toMatchObject({closed:false,tabPreserved:true,released:true});
     expect(c.tabMap.has(13)).toBe(true);
     await expect(agent.run({owner:"agent-A",op:"snapshot"}))
-      .rejects.toThrow("AGENT_TAB_NOT_OWNED");
+      .rejects.toThrow("AGENT_TAB_NOT_SELECTED");
   });
 
   it("does not adopt another Session's tab or a pre-existing foreground tab",async()=>{

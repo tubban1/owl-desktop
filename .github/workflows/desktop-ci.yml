@@ -189,6 +189,8 @@ jobs:
       - run: npm ci
       - name: Exact MCP tools/list catalog parity (shared locked Schema)
         run: node scripts/verify-mcp-catalog.mjs
+      - name: Native browser owner and delivery phase regression
+        run: npx vitest run tests/mcp-browser-owner-session.test.mjs tests/browser-native-delivery-phase.test.mjs tests/native-messaging-bridge.test.mjs --maxWorkers=1
       - name: Version sync contract and dirty checkout safety
         run: npx vitest run tests/version-sync.test.mjs tests/activation-gate.test.mjs --maxWorkers=1
       - name: Check platform install and staged-source scripts
