@@ -7,6 +7,7 @@ import {createHash, randomUUID} from "node:crypto";
 // tree, and MUST own the OTA local rollout lock. This has no process side effects.
 export const MAC_GUARD_FILES=Object.freeze([
   "mac-safe-cutover.mjs",
+  "lib/ota-local-rollout-lock.mjs",
   "lib/mac-postactivation-health.mjs",
   "lib/ota-mac-tunnel-health.mjs",
 ]);
