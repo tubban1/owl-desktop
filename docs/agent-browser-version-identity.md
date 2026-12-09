@@ -39,3 +39,24 @@ running**. Before this change, two different source trees both reported
 
 A version string by itself or a Native Messaging connection being healthy
 does not satisfy a release's live identity acceptance criteria.
+
+
+## Release alignment is independent from Desktop activation
+
+Read `device_sync_status.browserExtension` for the expected release
+and `browser_agent_extension_info.releaseAlignment` for verified live
+worker evidence. A connected Native Messaging bridge is not a release
+receipt. A manifest version match without a verified build fingerprint
+is not acceptance. Identical attested extension source across
+Desktop-only commits is code-aligned, with the distinct stamp revision
+reported separately; no reload is required just to change the stamp.
+
+Before reloading an unpacked extension, inspect the exact registered
+source directory (the profile setting matching the native host's
+authorized extension ID), not the Desktop release directory alone.
+Update that source from a verified release, preserve any previous local
+files, check the resulting hashes, and use authorized Chrome management
+to reload. Chrome may require the OS user to approve new permissions.
+Never edit browser profile authorization records or silently accept new
+permissions. Recheck the live version, fingerprint, and Native
+Messaging connection after the reload; retain pending status otherwise.

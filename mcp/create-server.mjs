@@ -16,9 +16,11 @@ import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {versionSnapshot} from "../scripts/lib/version-sync.mjs";
 import {deviceVersionState,readVerifiedStage} from "../scripts/lib/device-version-state.mjs";
+import {expectedBrowserRelease,browserReleaseAlignment} from "../scripts/lib/agent-browser-release-state.mjs";
 const MCP_SOURCE_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const MCP_STARTUP_SOURCE=versionSnapshot(MCP_SOURCE_ROOT);
 const MCP_STARTED_AT=new Date().toISOString();
+const EXPECTED_BROWSER_RELEASE=expectedBrowserRelease(MCP_SOURCE_ROOT,MCP_STARTUP_SOURCE.sourceCommit);
 
 // Trusted tool handlers alone may create native content. Runtime JSON never
 // passes the native-result guard or provides untrusted media blocks.
@@ -1138,6 +1140,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
         upstreamReachable:state.githubReachable,
         sourceMatchesMain:state.sourceCheckoutStatus==="unknown"?null:state.sourceCheckoutStatus==="current",
         needsUpdate:state.activationNeeded,
+        browserExtension:{expected:EXPECTED_BROWSER_RELEASE,liveVersionVerified:false,verificationTool:"browser_agent_extension_info",note:"Desktop activation is not Chrome extension activation."},
         note:"runningMcpCommit is pinned at actual MCP process startup; Git checkout HEAD and staging receipt are separate. A source-stage does not prove runtime package activation or rollback."};
     });
 
@@ -2131,7 +2134,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
     server,"browser_agent_extension_info",
     "Read the active OWL LAB Agent Browser extension version, service-worker instance and self-reload support. Does not affect tabs or user Chrome.",
     {},{title:"Inspect Agent Browser Version",readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
-    async()=>{const {bridge,owner}=trustedUserChrome();return bridge.extensionInfo(owner);}
+    async()=>{const {bridge,owner}=trustedUserChrome();const live=await bridge.extensionInfo(owner);return {...live,releaseAlignment:browserReleaseAlignment(EXPECTED_BROWSER_RELEASE,live)};}
   );
   tool(
     server,"browser_agent_reload_extension",
@@ -2355,8 +2358,9 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       const context = currentMcpRequestContext();
       if (new_session && context.browserOwnerId) throw Object.assign(new Error("Request a new session without supplying an existing browser token."), {code:"BROWSER_SESSION_CONFLICT"});
       const status = await (userChromeBridge?.status() ?? {connected:false,mode:"chrome-native-autoconnect"});
-      if (!new_session && verifiedNativeOwner(context)) return {...status, ownerIdentity:{available:true,source:context.browserOwnerId ? "browser-session-token" : context.verifiedWorkstreamId===context.runtimeSessionId ? "workstream-capability" : context.ownerSource}};
-      return {...status, ownerIdentity:{available:false,source:context.ownerSource, recovery:"Pass the returned browser_session_token on every native browser call."}, browser_session_token:context.browserSessionAuthority.issue()};
+      const release={expected:EXPECTED_BROWSER_RELEASE,liveVersionVerified:false,verificationTool:"browser_agent_extension_info"};
+      if (!new_session && verifiedNativeOwner(context)) return {...status, release, ownerIdentity:{available:true,source:context.browserOwnerId ? "browser-session-token" : context.verifiedWorkstreamId===context.runtimeSessionId ? "workstream-capability" : context.ownerSource}};
+      return {...status, release, ownerIdentity:{available:false,source:context.ownerSource, recovery:"Pass the returned browser_session_token on every native browser call."}, browser_session_token:context.browserSessionAuthority.issue()};
     }
   );
 
