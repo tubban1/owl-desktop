@@ -16,6 +16,16 @@ export type McpInteraction = {
   responsePreview: string | null;
   errorCode: string | null;
   traceId?: string | null;
+  ownerSource?: string | null;
+  ownerStable?: boolean | null;
+  browserOwnerId?: string | null;
+  browserOwnerSource?: string | null;
+  browserPageId?: number | null;
+  processId?: string | null;
+  resourceLane?: string | null;
+  browserDeliveryPhase?: string | null;
+  outcomeUncertain?: boolean;
+  pairing?: "paired" | "request-only" | "response-only";
   queueWaitMs?: number | null;
   executionDurationMs?: number | null;
   executionPhase?: string | null;
@@ -90,6 +100,15 @@ export function buildMcpInteractionFeed(
       text(meta.runtimeSessionId) ?? existing.runtimeSessionId;
     existing.workstreamId = text(meta.workstreamId) ?? existing.workstreamId;
     existing.traceId = text(meta.traceId) ?? existing.traceId ?? null;
+    existing.ownerSource = text(meta.ownerSource) ?? existing.ownerSource ?? null;
+    existing.ownerStable = typeof meta.ownerStable==="boolean" ? meta.ownerStable : existing.ownerStable ?? null;
+    existing.browserOwnerId = text(meta.browserOwnerId) ?? existing.browserOwnerId ?? null;
+    existing.browserOwnerSource = text(meta.browserOwnerSource) ?? existing.browserOwnerSource ?? null;
+    existing.browserPageId = typeof meta.browserPageId==="number" ? meta.browserPageId : existing.browserPageId ?? null;
+    existing.processId = text(meta.processId) ?? existing.processId ?? null;
+    existing.resourceLane = text(meta.resourceLane) ?? existing.resourceLane ?? null;
+    existing.browserDeliveryPhase = text(meta.browserDeliveryPhase) ?? existing.browserDeliveryPhase ?? null;
+    existing.outcomeUncertain = meta.outcomeUncertain===true || existing.outcomeUncertain===true;
 
     if (phase === "request") {
       existing.startedAt = entry.at;
@@ -117,15 +136,16 @@ export function buildMcpInteractionFeed(
   }
 
   for (const interaction of byId.values()) {
+    interaction.pairing = interaction.startedAt && interaction.completedAt ? "paired" : interaction.startedAt ? "request-only" : "response-only";
     if (interaction.status !== "running") continue;
     const startedAt = Date.parse(interaction.startedAt ?? "");
     if (!Number.isFinite(startedAt) || now - startedAt <= runningStaleMs) continue;
     interaction.status = "interrupted";
-    interaction.completedAt = new Date(startedAt + runningStaleMs).toISOString();
-    interaction.durationMs = runningStaleMs;
-    interaction.errorCode = "MCP_INTERACTION_INTERRUPTED";
+    // A stale observation is not a completed, failed or cancelled command.
+    interaction.outcomeUncertain = true;
+    interaction.errorCode = "MCP_RESPONSE_NOT_OBSERVED";
     interaction.responsePreview =
-      "No MCP response was observed before the transport interaction became stale.";
+      "No response event observed. Actual execution/delivery remains unverified; inspect the original operation before retrying.";
   }
 
   return [...byId.values()]

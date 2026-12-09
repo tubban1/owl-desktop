@@ -100,12 +100,12 @@ describe("MCP workstream isolation", () => {
 
     await client.callTool({
       name: "runtime_info",
-      arguments: { workstream_id: a },
+      arguments: { workstream_id: openedA.workstream_token },
     });
     await client.callTool({
       name: "workstream_progress",
       arguments: {
-        workstream_id: a,
+        workstream_id: openedA.workstream_token,
         completed: ["Monitor model"],
         current: "Running tests",
         next_actions: ["Commit"],
@@ -126,24 +126,24 @@ describe("MCP workstream isolation", () => {
 
     await client.callTool({
       name: "runtime_info",
-      arguments: { workstream_id: b },
+      arguments: { workstream_id: openedB.workstream_token },
     });
     await client.callTool({
       name: "runtime_info",
-      arguments: { workstream_id: a },
+      arguments: { workstream_id: openedA.workstream_token },
     });
     await client.callTool({
       name: "runtime_info",
-      arguments: { workstream_id: a },
+      arguments: { workstream_id: openedA.workstream_token },
     });
     await client.callTool({
       name: "runtime_info",
-      arguments: { workstream_id: a },
+      arguments: { workstream_id: openedA.workstream_token },
     });
 
     let softReminders = 0;
     for (let index = 3; index < 12; index += 1) {
-      const result = await client.callTool({ name: "runtime_info", arguments: { workstream_id: a } });
+      const result = await client.callTool({ name: "runtime_info", arguments: { workstream_id: openedA.workstream_token } });
       expect(result.isError).not.toBe(true);
       const payload = jsonText(result);
       if (payload.owlProgressAdvisory) {
@@ -159,7 +159,7 @@ describe("MCP workstream isolation", () => {
 
     const extraRead = await client.callTool({
       name: "runtime_info",
-      arguments: { workstream_id: a },
+      arguments: { workstream_id: openedA.workstream_token },
     });
     expect(extraRead.isError).not.toBe(true);
     expect(continuation.get(a).workstream.progressBoundary).toBeNull();
@@ -169,7 +169,7 @@ describe("MCP workstream isolation", () => {
     expect(continuation.get(a).workstream.lastProgressAdvisoryAt).toBeTruthy();
     for (let step = 13; step < 48; step += 1) {
       const read = await client.callTool({
-        name: "runtime_info", arguments: { workstream_id: a },
+        name: "runtime_info", arguments: { workstream_id: openedA.workstream_token },
       });
       expect(read.isError).not.toBe(true);
     }
@@ -180,7 +180,7 @@ describe("MCP workstream isolation", () => {
     // and 48+ steps must not deadlock the chat.
     const afterManySteps = jsonText(await client.callTool({
       name: "task_cancel",
-      arguments: { workstream_id: a, task_id: "test-only" },
+      arguments: { workstream_id: openedA.workstream_token, task_id: "test-only" },
     }));
     expect(afterManySteps.code).not.toBe("PROGRESS_UPDATE_REQUIRED");
     expect(continuation.get(a).workstream.progressBoundary).toBeNull();
@@ -195,7 +195,7 @@ describe("MCP workstream isolation", () => {
     const lastAck = continuation.get(a).workstream.lastAcknowledgedProgressBoundary;
     const resume = jsonText(await client.callTool({
       name: "task_cancel",
-      arguments: { workstream_id: a, task_id: "test-only" },
+      arguments: { workstream_id: openedA.workstream_token, task_id: "test-only" },
     }));
     expect(resume.code).not.toBe("PROGRESS_UPDATE_REQUIRED");
     const released = continuation.get(a).workstream;
@@ -213,7 +213,7 @@ describe("MCP workstream isolation", () => {
     await client.connect(transport);
     const recovered = await client.callTool({
       name: "list_processes",
-      arguments: { workstream_id: a },
+      arguments: { workstream_id: openedA.workstream_token },
     });
     expect(recovered.isError).not.toBe(true);
     expect(continuation.get(a).workstream.goal).toBe("Build Monitor");
@@ -221,7 +221,7 @@ describe("MCP workstream isolation", () => {
     const progress = jsonText(await client.callTool({
       name: "workstream_progress",
       arguments: {
-        workstream_id: a,
+        workstream_id: openedA.workstream_token,
         completed: ["Previously executed Runtime checks"],
         current: "Continue original Monitor testing",
         next_actions: ["Validate original acceptance criteria"],
@@ -237,7 +237,7 @@ describe("MCP workstream isolation", () => {
 
     await client.callTool({
       name: "runtime_info",
-      arguments: { workstream_id: a },
+      arguments: { workstream_id: openedA.workstream_token },
     });
     const infoCalls = runtime.observed.filter((item) => item.method === "info");
     expect(infoCalls.length).toBeGreaterThanOrEqual(49);
@@ -271,7 +271,7 @@ describe("MCP workstream isolation", () => {
     const completedA = jsonText(await client.callTool({
       name: "workstream_complete",
       arguments: {
-        workstream_id: a,
+        workstream_id: openedA.workstream_token,
         summary: "Monitor finished.",
       },
     }));

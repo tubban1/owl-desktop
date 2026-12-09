@@ -440,7 +440,7 @@ export async function startOwlMcpHttpServer({
         !hasExplicitOwner && active.boundWorkstreamId
           ? plannerContinuation?.get?.(active.boundWorkstreamId)
           : null;
-      const identity = boundOwner?.workstream
+      const identity = boundOwner?.workstream && !boundOwner.workstream.capabilityRequired
         ? {
             runtimeSessionId: boundOwner.ownerId,
             stable: true,

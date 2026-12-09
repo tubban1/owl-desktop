@@ -131,7 +131,8 @@ describe("OWL MCP reconnect soak", () => {
       arguments: { goal: "Long-lived chat workstream", label: "Chat A" },
     });
     expect(opened.error).toBeUndefined();
-    const workstreamId = JSON.parse(opened.result.content[0].text).workstreamId;
+    const openedWorkstream = JSON.parse(opened.result.content[0].text);
+    const workstreamId = openedWorkstream.workstreamId;
     expect(workstreamId).toMatch(/^owl-workstream:/);
     expect(mcp.snapshot().sessions[0].ownerSource).toBe("workstream-binding");
 
@@ -142,7 +143,7 @@ describe("OWL MCP reconnect soak", () => {
       const next = await rawInitialize(mcp.url);
       const resumed = await rawCall(mcp.url, next, "tools/call", {
         name: "workstream_open",
-        arguments: { goal: "Long-lived chat workstream", resume_workstream_id: workstreamId },
+        arguments: { goal: "Long-lived chat workstream", resume_workstream_id: openedWorkstream.workstream_token },
       }, cycle + 3);
       expect(resumed.error).toBeUndefined();
       expect(JSON.parse(resumed.result.content[0].text).workstreamId).toBe(workstreamId);

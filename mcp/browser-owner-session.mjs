@@ -36,8 +36,18 @@ export function createBrowserSessionAuthority({keyFile}={}) {
       throw Object.assign(new Error("Private browser session authority unavailable; repair the device-local key without granting another owner's tabs."), {code:"BROWSER_SESSION_AUTHORITY_UNAVAILABLE",cause:error});
     }
   };
-  const sign=nonce=>createHmac("sha256",getKey()).update("owl-native-browser-v1:").update(nonce).digest("hex");
+  const sign=(nonce,scope="owl-native-browser-v1:")=>createHmac("sha256",getKey()).update(scope).update(nonce).digest("hex");
   return Object.freeze({
+    issueWorkstream(ownerId) {
+      if (!/^owl-workstream:[0-9a-f-]{36}$/.test(ownerId)) throw Error("WORKSTREAM_CAPABILITY_ID_INVALID");
+      return ownerId+"."+sign(ownerId,"owl-workstream-capability-v1:");
+    },
+    resolveWorkstream(handle) {
+      const match=/^(owl-workstream:[0-9a-f-]{36})\.([a-f0-9]{64})$/.exec(handle);
+      if(!match || !timingSafeEqual(Buffer.from(match[2],"hex"),Buffer.from(sign(match[1],"owl-workstream-capability-v1:"),"hex")))
+        throw Object.assign(new Error("Invalid private workstream capability. Retain the original workstream_token."),{code:"WORKSTREAM_CAPABILITY_INVALID"});
+      return match[1];
+    },
     issue() {
       const nonce=randomBytes(32).toString("hex");
       return "v1."+nonce+"."+sign(nonce);

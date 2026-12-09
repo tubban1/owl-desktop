@@ -422,6 +422,7 @@ export class PlannerContinuationStore {
     owner.ownerSource = "workstream";
     owner.workstream = {
       schemaVersion: 1,
+      ...(input.capabilityRequired === true ? {capabilityRequired:true} : {}),
       workstreamId: ownerId,
       status: input.status ?? "active",
       goal: input.goal,

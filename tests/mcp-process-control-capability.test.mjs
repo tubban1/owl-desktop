@@ -60,7 +60,7 @@ describe("OWL MCP durable process control capability", () => {
     const client = await connect(runtime.baseUrl, "schema-owner");
     const listed = await client.listTools();
 
-    for (const name of ["send_process_input", "kill_process"]) {
+    for (const name of ["send_process_input", "kill_process", "get_process_output"]) {
       const tool = listed.tools.find((candidate) => candidate.name === name);
       expect(tool, `missing tool ${name}`).toBeTruthy();
       expect(tool.inputSchema?.properties).toHaveProperty("control_token");
@@ -89,12 +89,14 @@ describe("OWL MCP durable process control capability", () => {
       },
     });
 
+    await client.callTool({name:"get_process_output",arguments:{process_id:"process_demo",control_token:token}});
     const processCalls = runtime.calls.filter(
       (body) =>
         body.method === "primitive.call" &&
         body.params?.primitive === "process.manage",
     );
-    expect(processCalls).toHaveLength(2);
+    expect(processCalls).toHaveLength(3);
+    expect(processCalls[2].params).toMatchObject({op:"output",args:{process_id:"process_demo",control_token:token}});
     expect(processCalls[0].params).toMatchObject({
       op: "input",
       args: {

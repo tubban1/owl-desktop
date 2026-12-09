@@ -499,7 +499,7 @@ function LiveInteractionFeed({
               <div className="interaction-direction response">
                 <div className="interaction-direction-head">
                   <strong>OWL LAB → {interaction.clientLabel}</strong>
-                  <span>{interaction.status === "running" ? "RUNNING" : "RESPONSE"}</span>
+                  <span>{interaction.status === "running" ? "RUNNING" : interaction.pairing === "request-only" ? "UNOBSERVED" : "RESPONSE EVENT"}</span>
                 </div>
                 <pre>
                   {interaction.status === "running"
@@ -525,6 +525,14 @@ function LiveInteractionFeed({
                   transport {interaction.transportSessionId.slice(-8)}
                 </span>
               )}
+              {interaction.pairing && <span>events {interaction.pairing}</span>}
+              {interaction.ownerSource && <span>owner {interaction.ownerSource}{interaction.ownerStable===false ? " (unstable)" : ""}</span>}
+              {interaction.browserOwnerId && <span title={interaction.browserOwnerSource ?? undefined}>browser {interaction.browserOwnerId.slice(-10)}</span>}
+              {interaction.browserPageId != null && <span>tab {interaction.browserPageId}</span>}
+              {interaction.processId && <span>process {interaction.processId}</span>}
+              {interaction.resourceLane && <span>lane {interaction.resourceLane}</span>}
+              {interaction.browserDeliveryPhase && <span>delivery {interaction.browserDeliveryPhase}</span>}
+              {interaction.outcomeUncertain && <span>outcome unverified — inspect before retry</span>}
               {interaction.errorCode && <span>error {interaction.errorCode}</span>}
             </div>
           </article>
