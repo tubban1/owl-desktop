@@ -191,8 +191,29 @@ function npmCommand(args,cwd,timeout=180000){
  const cli=resolveBundledNpm();if(!cli)throw Error("ROLL_NPM_UNAVAILABLE");
  return run(process.execPath,[cli,...args],{cwd,timeout});
 }
+function preparePinnedRuntime(desktopRoot){
+ const contract=JSON.parse(fs.readFileSync(path.join(desktopRoot,"docs","contracts","OWL_RUNTIME_COMPONENT_V1.json"),"utf8"));
+ const sha=contract.gitSha;
+ if(contract.repository!=="tubban1/owl-runtime"||!SHA.test(sha))throw Error("ROLL_RUNTIME_CONTRACT_INVALID");
+ const dest=path.join(path.dirname(desktopRoot),"owl-runtime-release-"+sha.slice(0,7));
+ const verify=()=>fs.existsSync(dest)&&fs.realpathSync(dest)===dest&&git(dest,"rev-parse","HEAD")===sha&&!git(dest,"status","--porcelain","--untracked-files=normal")&&JSON.parse(fs.readFileSync(path.join(dest,"package.json"),"utf8")).version===contract.runtimeVersion;
+ if(!fs.existsSync(dest)){
+  fs.mkdirSync(dest,{recursive:true});
+  run("git",["init","-q",dest]);
+  run("git",["-C",dest,"remote","add","origin","https://github.com/tubban1/owl-runtime.git"]);
+  run("git",["-C",dest,"fetch","--depth","1","origin",sha],{timeout:130000});
+  run("git",["-C",dest,"checkout","--detach","FETCH_HEAD"]);
+ }
+ if(!verify())throw Error("ROLL_RUNTIME_PIN_NOT_VERIFIED");
+ if(!fs.existsSync(path.join(dest,"dist","server.js"))||!fs.existsSync(path.join(dest,"node_modules","tsx","dist","cli.mjs"))){
+  npmCommand(["ci","--include=optional"],dest,450000);
+  npmCommand(["run","build"],dest,240000);
+ }
+ if(!verify()||!fs.existsSync(path.join(dest,"dist","server.js")))throw Error("ROLL_RUNTIME_BUILD_NOT_VERIFIED");
+ return dest;
+}
 function candidate(sha){
- const dest=dirFor(sha);if(cleanRoot(dest,sha,{built:true}))return dest;
+ const dest=dirFor(sha);if(cleanRoot(dest,sha,{built:true})){preparePinnedRuntime(dest);return dest;}
  if(fs.existsSync(dest)){
   if(!cleanRoot(dest,sha))throw Error("ROLL_EXISTING_CANDIDATE_DIRTY_OR_WRONG_REVISION");
  }else{
@@ -212,9 +233,11 @@ function candidate(sha){
   "tests/device-version-state.test.mjs","tests/mcp-tool-surface.test.mjs","tests/activation-gate.test.mjs",
   "--maxWorkers=1","--testTimeout=30000"],{cwd:dest,timeout:180000});
  if(!cleanRoot(dest,sha,{built:true}))throw Error("ROLL_PLATFORM_RELEASE_NOT_VERIFIED");
+ preparePinnedRuntime(dest);
  return dest;
 }
-function applyMac(oldRoot,newRoot,oldSha,newSha){
+function applyMac(oldRoot,newRoot,oldSha,newSha,handoffToken){
+ if(!/^[a-f0-9]{64}$/.test(handoffToken??""))throw Error("ROLL_MAC_HANDOFF_MISSING");
  // The independently installed OTA agent may predate the candidate release.
  // Sync the exact verified release's watchdog BEFORE scheduling activation.
  // Otherwise an old watchdog can undo the new recovery policy (2026-11-12).
@@ -227,7 +250,7 @@ function applyMac(oldRoot,newRoot,oldSha,newSha){
  const file=path.join(home,"Library","LaunchAgents",name+".plist");
  if(fs.existsSync(file))throw Error("ROLL_APPLY_JOB_ALREADY_EXISTS");
  const esc=s=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll('"',"&quot;");
- const args=[process.execPath,script,"apply",oldRoot,newRoot,oldSha,newSha];
+ const args=[process.execPath,script,"apply",oldRoot,newRoot,oldSha,newSha,handoffToken];
  const plist='<?xml version="1.0" encoding="UTF-8"?>\n'+
   '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'+
   '<plist version="1.0"><dict><key>Label</key><string>'+name+'</string><key>ProgramArguments</key><array>'+
@@ -304,10 +327,11 @@ async function prepare(){
  const ci=await githubMainCi(stage.commit);
  if(ci.status!=="success")return {status:"blocked",reason:"main-push-ci",ci:ci.status};
  const dest=candidate(stage.commit);
+ if(device==="mac"){const live=await liveStatus();if(!live.healthy)throw Error("ROLL_LOCAL_UNHEALTHY");preparePinnedRuntime(live.root);}
  return {status:"ready",sha:stage.commit,root:dest,ciRunId:ci.runId};
 }
 async function tick(){
- const live=await liveStatus();await publish(live,fs.existsSync(path.join(rollState,"rollout.lock")));
+ const live=await liveStatus();await publish(live,(fs.existsSync(path.join(rollState,"rollout.lock"))||fs.existsSync(path.join(rollState,"rollout.cutover.lock"))));
  if(!live.healthy)return {status:"blocked",reason:"local-unhealthy"};
  // Reap completed one-shot jobs on subsequent healthy ticks. Never do
  // housekeeping while the host is unhealthy or within active cutover.
@@ -326,12 +350,13 @@ async function tick(){
  const p=await waitForHealthyPeer(90000);if(!p.ok)return {status:"blocked",reason:"peer",detail:p.reason};
  // Another background OTA or manual update owns this host. Do not race it
  // or turn the expected EEXIST into a retry/failure alarm.
- const unlock=tryAcquireLocalRolloutLock(rollState);
+ const unlock=tryAcquireLocalRolloutLock(rollState,{handoffTarget:device==="mac"?staged.commit:null});
  if(!unlock)return {status:"deferred",reason:"local-rollout-already-in-progress"};
  let lease=null;
  let drainNonce=null;
  try{
   const dest=candidate(staged.commit);
+  if(device==="mac")preparePinnedRuntime(live.root);
   const before=await waitForHealthyLocal(live.root,live.sha);
   if(staged.commit!==githubMainSha())throw Error("ROLL_MAIN_MOVED_AFTER_BUILD");
   if(before.sha!==live.sha||before.root!==live.root)
@@ -354,7 +379,7 @@ async function tick(){
   if(drained?.ready!==true||typeof drained?.nonce!=="string")
    return {status:"deferred",reason:"mcp-admission-fence-not-ready"};
   drainNonce=drained.nonce;
-  if(device==="mac")applyMac(before.root,dest,before.sha,staged.commit);
+  if(device==="mac")applyMac(before.root,dest,before.sha,staged.commit,unlock.authorizeHandoff());
   else applyWindows(before.root,dest,before.sha,staged.commit);
   const after=await waitForActivation(staged.commit);
   store({status:"activated",from:before.sha,target:after.sha,ciRunId:ci.runId});
@@ -380,7 +405,7 @@ async function tick(){
 if(mode==="init"){const identity=initIdentity();console.log(JSON.stringify(identity));}
 else if(mode==="configure"){console.log(JSON.stringify(configure(process.argv[3])));}
 else if(mode==="heartbeat"){
- const l=await liveStatus();await publish(l,fs.existsSync(path.join(rollState,"rollout.lock")));
+ const l=await liveStatus();await publish(l,(fs.existsSync(path.join(rollState,"rollout.lock"))||fs.existsSync(path.join(rollState,"rollout.cutover.lock"))));
  // Heartbeat is already a RunAtLoad launchd task; recover a stale Native Host
  // after a cold reboot without restarting Chrome or reading profile data.
  let nativeHost=null;

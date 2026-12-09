@@ -13,12 +13,12 @@ import {retireSupersededMacCurrentJobs} from "./lib/mac-release-startup.mjs";
 import {macDesktopMainPresent,macProcessTable,macWatchdogDecision} from "./lib/mac-postactivation-health.mjs";
 import {inspectMacNativeHostPin,syncMacNativeHostForLive} from "./lib/mac-native-host-protection.mjs";
 import {macReleaseNameMatchesSha} from "./lib/mac-release-name.mjs";
-import {tryAcquireLocalRolloutLock} from "./lib/ota-local-rollout-lock.mjs";
+import {tryAcquireLocalRolloutLock,tryAcquireDelegatedRolloutLock} from "./lib/ota-local-rollout-lock.mjs";
 import {recoverOrphanedMacDevRuntime} from "./lib/mac-orphan-dev-runtime.mjs";
 import {selectMacReleaseOnNextLogin} from "./lib/mac-release-startup-selection.mjs";
 import {macOwnedTunnelHealthUrl,macOwnedTunnelHealthDiagnostics} from "./lib/ota-mac-tunnel-health.mjs";
 
-const [mode,oldRoot,newRoot,oldSha,newSha]=process.argv.slice(2);
+const [mode,oldRoot,newRoot,oldSha,newSha,handoffToken]=process.argv.slice(2);
 const sha=/^[a-f0-9]{40}$/;
 const user=os.homedir();
 const sourceBoundary=path.join(user,"Documents","Me","Project","cursor")+path.sep;
@@ -28,7 +28,14 @@ const ids={old:label+".fallback",next:label+".current",watch:label+".watchdog"};
 const agents=path.join(user,"Library","LaunchAgents");
 const txFile=path.join(state,"mac-cutover-transaction.json");
 const nodeBin=process.execPath;
-const runtimeRoot=path.join(user,"Documents","Me","Project","cursor","owl-runtime");
+const legacyRuntimeRoot=path.join(user,"Documents","Me","Project","cursor","owl-runtime");
+function pinnedRuntimeRoot(desktopRoot){
+ const contract=JSON.parse(fs.readFileSync(path.join(desktopRoot,"docs","contracts","OWL_RUNTIME_COMPONENT_V1.json"),"utf8"));
+ if(contract.repository!=="tubban1/owl-runtime"||!sha.test(contract.gitSha))throw Error("CUTOVER_RUNTIME_CONTRACT_INVALID");
+ const root=path.join(path.dirname(desktopRoot),"owl-runtime-release-"+contract.gitSha.slice(0,7));
+ if(fs.realpathSync(root)!==root||run("/usr/bin/git",["-C",root,"rev-parse","HEAD"]).stdout.trim()!==contract.gitSha||run("/usr/bin/git",["-C",root,"status","--porcelain","--untracked-files=normal"]).stdout.trim()||!fs.existsSync(path.join(root,"dist","server.js"))||!fs.existsSync(path.join(root,"node_modules","tsx","dist","cli.mjs")))throw Error("CUTOVER_PINNED_RUNTIME_INVALID");
+ return root;
+}
 function run(bin,args,{cwd,timeout=9000,allowError=false}={}){
  const r=spawnSync(bin,args,{cwd,timeout,encoding:"utf8",maxBuffer:128*1024,env:process.env});
  if(r.status!==0&&!allowError)throw Error("MAC_RELEASE_COMMAND_FAILED:"+path.basename(bin)+":"+String(r.error?.code??r.status));
@@ -205,12 +212,13 @@ async function reclaimVerifiedOrphanForRollback(){
  // Only an orphan *whose exact process ancestry and listener match* is signalled.
  // Never reclaim unknown listeners or a Runtime with an active release supervisor.
  if(exactSupervisor(oldRoot)||exactSupervisor(newRoot))return false;
- const result=await recoverOrphanedMacDevRuntime({
-  runtimeRoot,hasSupervisor:()=>Boolean(exactSupervisor(oldRoot)||exactSupervisor(newRoot)),
-  isRuntimeHealthy:()=>health(18788)
- });
- watchdogEvidence({event:"orphan-runtime-recovery",...result});
- return result.status==="signalled"&&await waitFor(portsFree,10_000);
+ for(const runtimeRoot of [pinnedRuntimeRoot(newRoot),pinnedRuntimeRoot(oldRoot),legacyRuntimeRoot]){
+  const result=await recoverOrphanedMacDevRuntime({runtimeRoot,hasSupervisor:()=>Boolean(exactSupervisor(oldRoot)||exactSupervisor(newRoot)),isRuntimeHealthy:()=>health(18788)});
+  watchdogEvidence({event:"orphan-runtime-recovery",...result});
+  if(result.status==="signalled")return await waitFor(portsFree,10_000);
+  if(result.status!=="refused")return false;
+ }
+ return false;
 }
 function persistVerifiedStartup(selected){
  const result=selectMacReleaseOnNextLogin({
@@ -244,7 +252,7 @@ function drop(id){if(existsJob(id))ctl("bootout",serviceTarget(id))}
 function xml(s){return s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;")}
 function plist(id,args,working,interval=0){
  const arr=args.map(a=>"<string>"+xml(a)+"</string>").join("");
- const env="<key>EnvironmentVariables</key><dict><key>OWL_RUNTIME_SOURCE_ROOT</key><string>"+xml(runtimeRoot)+"</string></dict>";
+ const env=id===ids.watch?"":"<key>EnvironmentVariables</key><dict><key>OWL_RUNTIME_SOURCE_ROOT</key><string>"+xml(pinnedRuntimeRoot(working))+"</string></dict>";
  return '<?xml version="1.0" encoding="UTF-8"?>\n'+
  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'+
  '<plist version="1.0"><dict><key>Label</key><string>'+xml(id)+'</string>'+
@@ -313,6 +321,7 @@ async function reconcileRollback(tx){
 }
 async function check(){
  verifyDir(oldRoot,oldSha);verifyDir(newRoot,newSha);
+ pinnedRuntimeRoot(oldRoot);pinnedRuntimeRoot(newRoot);
  const oldComponents=await componentProbe(oldRoot);
  const nextComponents=await componentProbe(newRoot);
  const oldTunnelReady=await tunnelReady(oldRoot);
@@ -429,9 +438,10 @@ if(mode==="watch"){
 if(process.ppid!==1)throw Error("CUTOVER_MUST_RUN_UNDER_INDEPENDENT_LAUNCHD");
 // Share the same single-writer lock as the automatic updater. Manual
 // launchd cutovers and OTA ticks must never own the same live Desktop at once.
-const releaseLock=tryAcquireLocalRolloutLock(path.join(state,"ota"));
+const releaseLock=handoffToken?tryAcquireDelegatedRolloutLock(path.join(state,"ota"),{token:handoffToken,target:newSha}):tryAcquireLocalRolloutLock(path.join(state,"ota"));
 if(!releaseLock)throw Error("CUTOVER_LOCAL_ROLLOUT_ALREADY_ACTIVE");
 try {
+pinnedRuntimeRoot(oldRoot);pinnedRuntimeRoot(newRoot);
 const nativePin=inspectMacNativeHostPin();
 if(nativePin.configured&&!nativePin.trusted)throw Error("CUTOVER_NATIVE_HOST_CURRENT_UNTRUSTED");
 if(!await healthy(oldRoot)||await healthy(newRoot))throw Error("CUTOVER_PREFLIGHT_UNHEALTHY");
