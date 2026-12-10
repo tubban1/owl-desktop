@@ -73,6 +73,10 @@ function runtimeClient() {
     token: context.runtimeToken,
     sessionKind: context.ownerStable && context.ownerSource !== "cloud-call" ? "durable" : "transient",
     ownerSource: context.ownerSource ?? null,
+    onTiming: context.toolTiming ? ms => {
+      context.toolTiming.runtimeRpcMs=(context.toolTiming.runtimeRpcMs??0)+ms;
+      context.toolTiming.runtimeRpcCount=(context.toolTiming.runtimeRpcCount??0)+1;
+    } : null,
   });
 }
 
@@ -852,6 +856,10 @@ function tool(server, name, description, schema, annotations, handler) {
     { description, inputSchema: z.strictObject(workstreamAwareSchema), annotations },
     async (rawArgs) => {
       const context = currentMcpRequestContext();
+      const toolStartedAt=performance.now();
+      let handlerStartedAt=null, handlerFinishedAt=null;
+      const timing=context.toolTiming;
+
       const {
         workstream_id: workstreamId,
         browser_session_token: browserSessionToken,
@@ -866,6 +874,7 @@ function tool(server, name, description, schema, annotations, handler) {
         }
       } catch (error) { bindingError = error; }
       const started = Date.now();
+      if(timing)timing.bindingMs=performance.now()-toolStartedAt;
       // A replay key can repeat; each actual MCP invocation has its own event pair.
       const interactionId = `${context.runtimeRequestId}:${name}:${randomUUID()}`;
       const activeWorkstreamId = context.runtimeSessionId &&
@@ -905,7 +914,16 @@ function tool(server, name, description, schema, annotations, handler) {
         // existing user-configured permissions (On/Off/Ask). A planner
         // workstream is descriptive metadata and creates no second approval
         // requirement. Runtime and OS denials still apply unchanged.
-        const value = await handler(args);
+        handlerStartedAt=performance.now();
+        let value;
+        try{value=await handler(args);}
+        finally{handlerFinishedAt=performance.now();}
+        if(timing){
+          if(Number.isFinite(value?.concurrencyWaitMs)&&value.concurrencyWaitMs>=0)
+            timing.queueMs=value.concurrencyWaitMs;
+          if(Number.isFinite(value?.executionDurationMs)&&value.executionDurationMs>=0)
+            timing.executeMs=value.executionDurationMs;
+        }
         if (name === "get_process_output" && Number.isFinite(value?.waitedMs))
           context.recordToolWait?.(value.waitedMs);
         context.recordToolOutcome?.("success");
@@ -1033,6 +1051,16 @@ function tool(server, name, description, schema, annotations, handler) {
           },
         );
         return fail(error, isBrowserSessionTool(name) ? errorCode : undefined);
+      } finally {
+        if(timing){
+          const finishedAt=performance.now();
+          timing.toolMs=finishedAt-toolStartedAt;
+          if(handlerStartedAt!==null&&handlerFinishedAt!==null){
+            timing.beforeHandlerMs=handlerStartedAt-toolStartedAt;
+            timing.handlerMs=handlerFinishedAt-handlerStartedAt;
+            timing.afterHandlerMs=finishedAt-handlerFinishedAt;
+          }
+        }
       }
     },
   );

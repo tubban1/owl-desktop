@@ -1,10 +1,11 @@
 const API_VERSION = "0.1";
 
 export class RuntimeHttpClient {
-  constructor({ baseUrl, sessionId, token, sessionKind = "durable", ownerSource = null }) {
+  constructor({ baseUrl, sessionId, token, sessionKind = "durable", ownerSource = null, onTiming = null }) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.sessionId = sessionId;
     this.token = token;
+    this.onTiming = typeof onTiming === "function" ? onTiming : null;
     this.sessionKind = sessionKind === "transient" ? "transient" : "durable";
     this.ownerSource = typeof ownerSource === "string" && ownerSource.trim()
       ? ownerSource.trim().slice(0, 80)
@@ -12,6 +13,7 @@ export class RuntimeHttpClient {
   }
 
   async invoke(method, params, options = {}) {
+    const timingStarted = performance.now();
     const normalized =
       typeof options === "number" ? { timeoutMs: options } : options;
     const timeoutMs = normalized.timeoutMs ?? 3500;
@@ -65,6 +67,8 @@ export class RuntimeHttpClient {
     } finally {
       clearTimeout(timeout);
       normalized.signal?.removeEventListener("abort", onAbort);
+      // Timing is observational; it must never alter a Runtime result.
+      try { this.onTiming?.(performance.now() - timingStarted); } catch {}
     }
   }
 

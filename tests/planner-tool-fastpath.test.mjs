@@ -104,3 +104,30 @@ describe("Planner Continuation single atomic tool observation", () => {
     expect(revived.get(ownerId).workstream.totalToolSteps).toBe(6);
   });
 });
+
+describe("per-tool legacy boundary check fast path",()=>{
+ it("does not reparse or write the unchanged snapshot and returns a detached view",()=>{
+  const {store,ownerId}=fixture();
+  let reads=0,writes=0;
+  const read=store.read.bind(store),write=store.write.bind(store);
+  store.read=()=>{reads++;return read();};
+  store.write=state=>{writes++;return write(state);};
+  const first=store.releaseUnacknowledgedProgressBoundary(ownerId);
+  first.workstream.goal="untrusted modification";
+  for(let i=0;i<20;i++)
+   expect(store.releaseUnacknowledgedProgressBoundary(ownerId).workstream.goal).toBe("Keep original goal and all telemetry");
+  expect(reads).toBe(0);expect(writes).toBe(0);
+ });
+ it("observes an external atomic replacement and still durably clears real pending boundaries",()=>{
+  const {store,file,ownerId}=fixture();
+  store.releaseUnacknowledgedProgressBoundary(ownerId);
+  const second=new PlannerContinuationStore({file});
+  const state=second.read();
+  state.owners[ownerId].workstream.progressBoundary={pending:true,boundaryId:"legacy",createdAt:"2026-01-01T00:00:00Z"};
+  second.write(state);
+  const after=store.releaseUnacknowledgedProgressBoundary(ownerId);
+  expect(after.workstream.progressBoundary).toBeNull();
+  expect(new PlannerContinuationStore({file}).get(ownerId).workstream.lastReleasedProgressBoundary)
+   .toMatchObject({boundaryId:"legacy",acknowledged:false});
+ });
+});

@@ -260,6 +260,7 @@ export async function startOwlMcpHttpServer({
     let toolOutcome = null;
     let toolErrorCode = null;
     let intentionalWaitingMs = 0;
+    const toolTiming={};
     const traceId = safeTraceId(req.headers["x-owl-trace-id"]) ?? randomUUID();
     const receivedAt = new Date().toISOString();
     res.setHeader("x-owl-trace-id", traceId);
@@ -305,7 +306,7 @@ export async function startOwlMcpHttpServer({
         ...(toolName && toolOutcome ? { toolOutcome } : {}),
         ...(toolErrorCode ? { toolErrorCode } : {}),
         ...(intentionalWaitingMs > 0 ? {waitingMs:intentionalWaitingMs} : {}),
-        totalMs, preflightMs: Math.round(preflightCompleted - requestStarted),
+        ...toolTiming, totalMs, preflightMs: Math.round(preflightCompleted - requestStarted),
       });
       recentMcpCalls.push({
         traceId, receivedAt,
@@ -318,7 +319,7 @@ export async function startOwlMcpHttpServer({
         ...(toolName && toolOutcome ? { toolOutcome } : {}),
         ...(toolErrorCode ? { toolErrorCode } : {}),
         ...(intentionalWaitingMs > 0 ? {waitingMs:intentionalWaitingMs} : {}),
-        totalMs,
+        ...toolTiming, totalMs,
         preflightMs: Math.round(preflightCompleted - requestStarted),
       });
       if (recentMcpCalls.length > LATENCY_SAMPLE_LIMIT) recentMcpCalls.shift();
@@ -350,7 +351,7 @@ export async function startOwlMcpHttpServer({
           context.ownerSource='workstream-binding';
         },
         unbindWorkstream:(workstreamId)=>!workstreamId||context.runtimeSessionId===workstreamId,
-        onEvent,
+        onEvent,toolTiming,
         recordToolOutcome:(outcome,code)=>{
           toolOutcome=outcome==='error'?'error':'success';
           toolErrorCode=typeof code==='string'?code.slice(0,80):null;
@@ -577,7 +578,7 @@ export async function startOwlMcpHttpServer({
               active.boundWorkstreamId = null;
               return true;
             },
-            onEvent,
+            onEvent,toolTiming,
             recordToolOutcome: (outcome, code) => {
               toolOutcome = outcome === "error" ? "error" : "success";
               toolErrorCode = typeof code === "string" ? code.slice(0,80) : null;

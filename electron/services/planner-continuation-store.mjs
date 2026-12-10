@@ -587,6 +587,14 @@ export class PlannerContinuationStore {
   }
 
   releaseUnacknowledgedProgressBoundary(ownerId, now = new Date().toISOString()) {
+    // The normal path is a read-only check on every MCP tool. Reuse the
+    // file-identity-validated hot snapshot instead of parsing all historical
+    // workstreams again. Return a detached view; never expose cache aliases.
+    const observed = this.hotSnapshot().owners[ownerId];
+    if (!observed?.workstream?.progressBoundary?.pending)
+      return observed ? structuredClone(compactOwner(observed)) : null;
+    // The rare migration is still a fresh read and synchronous atomic write.
+    // Recheck before clearing a boundary another writer may have changed.
     const state = this.read();
     const owner = state.owners[ownerId];
     const pending = owner?.workstream?.progressBoundary;

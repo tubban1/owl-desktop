@@ -11,13 +11,14 @@ describe("persistent call timing", () => {
       const journal = createCallTimingJournal({ root: dir, maxBytes: 140, backups: 2 });
       journal.record({
         traceId: "mcp_trace_abcdef12", phase: "mcp_response", tool: "runtime_info",
-        status: 200, totalMs: 11, secret: "DO_NOT_PERSIST", executeMs: 6,
+        status: 200, totalMs: 11, bindingMs:1, toolMs:9, handlerMs:6, beforeHandlerMs:1, afterHandlerMs:2, runtimeRpcMs:5, runtimeRpcCount:1, secret: "DO_NOT_PERSIST", executeMs: 6,
       });
       await journal.flush();
       const content = fs.readFileSync(journal.file, "utf8");
       expect(content).toContain("mcp_trace_abcdef12");
       expect(content).toContain('"totalMs":11');
       expect(content).not.toContain("DO_NOT_PERSIST");
+      expect(JSON.parse(content)).toMatchObject({bindingMs:1,toolMs:9,handlerMs:6,beforeHandlerMs:1,afterHandlerMs:2,runtimeRpcMs:5,runtimeRpcCount:1});
       for (let i = 0; i < 6; i++) journal.record({
         traceId: "mcp_trace_abcdef12", phase:"mcp_response", totalMs:i,
       });
