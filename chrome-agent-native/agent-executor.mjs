@@ -1,3 +1,4 @@
+import {captureOwnedScreenshot} from "./command-watchdog.mjs";
 import {discoverFileInputs,verifyFileInput,readFileInputSelection,
   awaitAgentUploadUiReceipt} from "./file-inputs.mjs";
 // CDP accepts both POSIX and Windows drive-absolute file paths. The Native
@@ -1057,14 +1058,18 @@ export function createNativeAgentExecutor(chrome,storage,buildIdentity=null,sour
       return {pageId:tabId,...r};
     }
     if(op==="screenshot"){
-      const target={tabId};
-      await chrome.debugger.attach(target,"1.3");
-      try{
-        const shot=await chrome.debugger.sendCommand(target,"Page.captureScreenshot",
-          {format:"jpeg",quality:45,captureBeyondViewport:false});
-        if(!shot?.data||shot.data.length>4_000_000)throw Error("SCREENSHOT_TOO_LARGE");
-        return {pageId:tabId,image:{type:"image",mimeType:"image/jpeg",data:shot.data}};
-      }finally{await chrome.debugger.detach(target).catch(()=>{});}
+      return captureOwnedScreenshot(chrome,tabId,async()=>{
+        // A bounded read-only recheck must not leave late state writes if
+        // Chrome's tabs.get or storage API stalls.
+        const latest=await read(),binding=latest.owned[tabId];
+        if(latest.selected[owner]!==tabId||binding?.owner!==owner||binding.humanGated)
+          throw Error("SCREENSHOT_TAB_CHANGED");
+        const checked=await chrome.tabs.get(tabId);
+        if(checked.url!==tab.url||checked.incognito||!urlOrigin(checked.url)||
+           (binding.adopted&&urlOrigin(checked.url)!==binding.origin)||
+           (binding.popup&&(urlOrigin(checked.url)!==binding.origin||authPopupUrl(checked.url))))
+          throw Error("SCREENSHOT_TAB_CHANGED");
+      });
     }
     if(op==="focus_login"){
       await chrome.tabs.update(tabId,{active:true});
