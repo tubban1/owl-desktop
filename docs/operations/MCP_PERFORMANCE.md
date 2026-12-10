@@ -33,3 +33,19 @@ observations survive a new store instance; production state is not modified.
 The legacy no-op progress check now reuses the file-identity-validated snapshot.
 Real pending boundary migration remains a fresh read and atomic write. No
 approval, continuity checkpoint, audit or replay durability is dropped.
+
+
+## Runtime RPC phase attribution
+
+When the Runtime supplies an authenticated RPC response with `Server-Timing`,
+the Desktop collector includes only the five allowlisted numeric metrics:
+`runtimeServerMs`, `runtimeAccessMs`, `runtimeOperationMs`,
+`runtimeReplayScopeMs` and `runtimeReplayOverheadMs`. All are sums across the
+tool's RPCs. `runtimeMeasuredCount` identifies responses with a Runtime total;
+absence is unknown, not zero. Server wall time ends before JSON serialization.
+Replay overhead is the replay wrapper's wall duration minus locally observed
+authorization/operation time; on joined duplicate requests this includes
+waiting for the original operation and must not be interpreted as disk I/O.
+Compare only matched, measured calls; Runtime HTTP transport overhead is a
+residual, not a precise one-way network measurement. No raw header or payload
+is persisted. This is internal instrumentation, not a new MCP tool schema.

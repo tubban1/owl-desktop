@@ -17,7 +17,7 @@ describe("local request phase accounting",()=>{
   const runtime=http.createServer(async(req,res)=>{
    for await(const _ of req){}
    await new Promise(r=>setTimeout(r,20));
-   res.writeHead(fail?500:200,{"content-type":"application/json"});
+   res.writeHead(fail?500:200,{"content-type":"application/json","server-timing":"owl-runtime-total;dur=20.5, owl-runtime-operation;dur=19, secret;dur=8"});
    res.end(JSON.stringify(fail?{ok:false,error:{code:"FIXTURE_FAILURE",message:"test error"}}:{ok:true,result:{runtimeVersion:"test"}}));
   });
   try{
@@ -37,7 +37,9 @@ describe("local request phase accounting",()=>{
    const rows=fs.readFileSync(journal.file,"utf8").trim().split("\n").map(JSON.parse).filter(r=>r.tool==="runtime_info");
    expect(rows).toHaveLength(2);
    for(const [i,row] of rows.entries()){
-    expect(row).toMatchObject({toolOutcome:i===0?"success":"error",runtimeRpcCount:1});
+    expect(row).toMatchObject({toolOutcome:i===0?"success":"error",runtimeRpcCount:1,runtimeMeasuredCount:1,runtimeServerMs:21,runtimeOperationMs:19});
+    expect(row).not.toHaveProperty("runtimeReplayOverheadMs");
+    expect(row).not.toHaveProperty("secret");
     expect(row.runtimeRpcMs).toBeGreaterThanOrEqual(15);
     expect(row.handlerMs).toBeGreaterThanOrEqual(row.runtimeRpcMs-1);
     expect(row.toolMs).toBeGreaterThanOrEqual(row.handlerMs);

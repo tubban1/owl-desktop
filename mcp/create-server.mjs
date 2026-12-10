@@ -73,9 +73,15 @@ function runtimeClient() {
     token: context.runtimeToken,
     sessionKind: context.ownerStable && context.ownerSource !== "cloud-call" ? "durable" : "transient",
     ownerSource: context.ownerSource ?? null,
-    onTiming: context.toolTiming ? ms => {
+    onTiming: context.toolTiming ? (ms,serverTiming) => {
       context.toolTiming.runtimeRpcMs=(context.toolTiming.runtimeRpcMs??0)+ms;
       context.toolTiming.runtimeRpcCount=(context.toolTiming.runtimeRpcCount??0)+1;
+      if(Number.isFinite(serverTiming?.runtimeServerMs)){
+        context.toolTiming.runtimeMeasuredCount=(context.toolTiming.runtimeMeasuredCount??0)+1;
+        for(const key of ["runtimeServerMs","runtimeAccessMs","runtimeOperationMs","runtimeReplayScopeMs","runtimeReplayOverheadMs"]){
+          if(Number.isFinite(serverTiming[key]))context.toolTiming[key]=(context.toolTiming[key]??0)+serverTiming[key];
+        }
+      }
     } : null,
   });
 }

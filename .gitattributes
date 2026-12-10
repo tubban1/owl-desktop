@@ -4,3 +4,7 @@
 
 # Guidance is hashed byte-for-byte against its pinned catalog digest.
 mcp/guidance/*.md text eol=lf
+
+# Chrome worker attestation hashes all executable/document assets byte-for-byte.
+chrome-agent-native/manifest.json text eol=lf
+chrome-agent-native/popup.html text eol=lf

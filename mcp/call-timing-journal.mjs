@@ -34,7 +34,7 @@ export function createCallTimingJournal({ root, maxBytes = 4 * 1024 * 1024, back
       ...(typeof row.toolErrorCode === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(row.toolErrorCode)
         ? { toolErrorCode: row.toolErrorCode } : {}),
       ...Object.fromEntries(
-        ["totalMs", "preflightMs", "queueMs", "connectMs", "executeMs", "completeMs", "waitingMs", "bindingMs", "toolMs", "beforeHandlerMs", "handlerMs", "afterHandlerMs", "runtimeRpcMs", "runtimeRpcCount"]
+        ["totalMs", "preflightMs", "queueMs", "connectMs", "executeMs", "completeMs", "waitingMs", "bindingMs", "toolMs", "beforeHandlerMs", "handlerMs", "afterHandlerMs", "runtimeRpcMs", "runtimeRpcCount", "runtimeMeasuredCount", "runtimeServerMs", "runtimeAccessMs", "runtimeOperationMs", "runtimeReplayScopeMs", "runtimeReplayOverheadMs"]
           .filter((key) => Number.isFinite(row[key]) && row[key] >= 0)
           .map((key) => [key, Math.round(row[key])]),
       ),
