@@ -192,7 +192,7 @@ jobs:
       - name: Native browser owner and delivery phase regression
         run: npx vitest run tests/mcp-browser-owner-session.test.mjs tests/browser-native-delivery-phase.test.mjs tests/native-messaging-bridge.test.mjs tests/agent-browser-release-state.test.mjs tests/agent-browser-screenshot-deadline.test.mjs --maxWorkers=1
       - name: MCP request timing and continuity hot path
-        run: npx vitest run tests/mcp-tool-phase-timing.test.mjs tests/planner-tool-fastpath.test.mjs tests/call-timing-journal.test.mjs tests/runtime-http-phase-header.test.mjs --maxWorkers=1
+        run: npx vitest run tests/mcp-tool-phase-timing.test.mjs tests/planner-tool-fastpath.test.mjs tests/call-timing-journal.test.mjs tests/runtime-http-phase-header.test.mjs tests/runtime-http-client.test.mjs --maxWorkers=1
       - name: Version sync contract and dirty checkout safety
         run: npx vitest run tests/version-sync.test.mjs tests/activation-gate.test.mjs --maxWorkers=1
       - name: Verify digest-pinned guidance on platform checkout

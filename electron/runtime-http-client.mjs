@@ -67,7 +67,8 @@ export class RuntimeHttpClient {
         }),
         signal: controller.signal,
       });
-      serverTiming=parseRuntimeServerTiming(response.headers.get("server-timing"));
+      // Missing or unreadable optional telemetry must not alter RPC semantics.
+      try { serverTiming=parseRuntimeServerTiming(response.headers?.get?.("server-timing")); } catch {}
       const payload = await response.json();
       if (!response.ok || payload?.ok !== true) {
         const error = new Error(payload?.error?.message ?? `OWL Runtime HTTP ${response.status}`);
