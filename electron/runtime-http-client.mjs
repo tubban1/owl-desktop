@@ -1,4 +1,22 @@
 const API_VERSION = "0.1";
+const runtimeTimingFields = Object.freeze({
+  "owl-runtime-total":"runtimeServerMs",
+  "owl-runtime-access":"runtimeAccessMs",
+  "owl-runtime-operation":"runtimeOperationMs",
+  "owl-runtime-replay-scope":"runtimeReplayScopeMs",
+  "owl-runtime-replay-overhead":"runtimeReplayOverheadMs",
+});
+export function parseRuntimeServerTiming(value) {
+  const result={};
+  if(typeof value!=="string" || value.length>2048)return result;
+  for(const entry of value.split(",")){
+    const match=/^\s*([a-z-]+);dur=(\d+(?:\.\d+)?)\s*$/.exec(entry);
+    if(!match||!Object.hasOwn(runtimeTimingFields,match[1]))continue;
+    const field=runtimeTimingFields[match[1]],ms=Number(match[2]);
+    if(Number.isFinite(ms)&&ms>=0&&ms<=86_400_000&&!Object.hasOwn(result,field))result[field]=ms;
+  }
+  return result;
+}
 
 export class RuntimeHttpClient {
   constructor({ baseUrl, sessionId, token, sessionKind = "durable", ownerSource = null, onTiming = null }) {
@@ -14,6 +32,7 @@ export class RuntimeHttpClient {
 
   async invoke(method, params, options = {}) {
     const timingStarted = performance.now();
+    let serverTiming={};
     const normalized =
       typeof options === "number" ? { timeoutMs: options } : options;
     const timeoutMs = normalized.timeoutMs ?? 3500;
@@ -48,6 +67,7 @@ export class RuntimeHttpClient {
         }),
         signal: controller.signal,
       });
+      serverTiming=parseRuntimeServerTiming(response.headers.get("server-timing"));
       const payload = await response.json();
       if (!response.ok || payload?.ok !== true) {
         const error = new Error(payload?.error?.message ?? `OWL Runtime HTTP ${response.status}`);
@@ -68,7 +88,7 @@ export class RuntimeHttpClient {
       clearTimeout(timeout);
       normalized.signal?.removeEventListener("abort", onAbort);
       // Timing is observational; it must never alter a Runtime result.
-      try { this.onTiming?.(performance.now() - timingStarted); } catch {}
+      try { this.onTiming?.(performance.now() - timingStarted,serverTiming); } catch {}
     }
   }
 
