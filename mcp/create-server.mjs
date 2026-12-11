@@ -166,6 +166,45 @@ function primitiveResult(envelope) {
   return envelope;
 }
 
+// Capture is executed once by Runtime. Image projection is a separately
+// authorized read; a delivery failure does not mean capture did not execute.
+async function projectNativeDesktopCapture(envelope) {
+  const captured=primitiveResult(envelope);
+  const imagePath=captured?.path;
+  const safe={kind:"native-desktop-capture",captureReturned:true,delivery:"not-delivered"};
+  let image;
+  try {
+    if(typeof imagePath!=="string"||!imagePath)throw Object.assign(Error("Capture returned no file path"),{code:"IMAGE_CAPTURE_PATH_MISSING"});
+    image=await readAuthorizedLocalImage(imagePath,async requestedPath=>
+      primitiveResult(await invoke("primitive.call",{
+        primitive:"fs.stat",op:"get",args:{path:requestedPath},
+      })));
+  }catch(error){
+    const code=typeof error?.code==="string"&&/^IMAGE_[A-Z_]+$/.test(error.code)?error.code:"IMAGE_DELIVERY_FAILED";
+    return new NativeMcpResult([{type:"text",text:JSON.stringify({
+      ...envelope,imageDelivery:{status:"failed",code,captureReturned:true,
+        recovery:"Do not repeat the capture automatically. Inspect its existing file using read_image; if oversized, request a smaller authorized region."},
+    })}],{...safe,code});
+  }
+  const metadata={mimeType:image.mimeType,bytes:image.bytes,sha256:image.sha256};
+  return new NativeMcpResult([
+    {type:"text",text:JSON.stringify({...envelope,imageDelivery:{status:"delivered",...metadata}})},
+    {type:"image",data:image.data,mimeType:image.mimeType},
+  ],{...safe,delivery:"delivered",...metadata});
+}
+
+function nativeDesktopTelemetryScope(name,args){
+  if(name==="primitive_call"&&["vision.capture","vision.ocr","ui.query","pointer.click","pointer.gesture","keyboard.type","keyboard.press","clipboard","app.lifecycle","admin.permission"].includes(args?.primitive)){
+    if(args.primitive==="vision.capture"&&args.op==="page")return null;
+    // Unvalidated strings must not be accepted as telemetry labels.
+    const normalized=String(args.op??"").trim().toLowerCase();
+    const allowedOp=["screen","region","window","tree","find","coordinate","element","move","scroll","drag","hold","text","key","read","write","snapshot","restore","info","wait_change","copy_selection","windows","launch","bounds","frontmost","status","request"].includes(normalized)?normalized:"unknown";
+    return {privateNativeDesktop:true,primitive:args.primitive,op:allowedOp};
+  }
+  if(name.startsWith("desktop_")||name==="read_image")return {privateNativeDesktop:true,tool:name};
+  if(name==="skill_run"&&/^(desktop|wechat)\./.test(args?.skill??""))return {privateNativeDesktop:true,tool:name};
+  return null;
+}
 function processOutputCursor(sample) {
   const normalized = {
     processId: sample?.processId ?? null,
@@ -902,7 +941,8 @@ function tool(server, name, description, schema, annotations, handler) {
         ...(Number.isSafeInteger(args.page_id) ? {browserPageId:args.page_id} : {}),
         ...(isBrowserSessionTool(name) ? { browserOwnerSource: context.browserOwnerId ? "browser-session-token" : context.verifiedWorkstreamId===context.runtimeSessionId ? "workstream-capability" : context.ownerSource ?? null, browserOwnerId: verifiedNativeOwner(context) } : {}),
       };
-      const requestTelemetry = interactionTelemetry({
+      const nativePrivacy=nativeDesktopTelemetryScope(name,args);
+      const requestTelemetry = interactionTelemetry(nativePrivacy??{
         ...(workstreamId ? { workstream_id: context.verifiedWorkstreamId ?? (workstreamId.includes(".") ? "[private handle]" : workstreamId) } : {}),
         ...args,
         ...(typeof args.resume_workstream_id==="string" && args.resume_workstream_id.includes(".") ? {resume_workstream_id:"[private handle]"} : {}),
@@ -940,7 +980,9 @@ function tool(server, name, description, schema, annotations, handler) {
             ?.workstream?.progressBoundary?.pending === true;
         const step = !WORKSTREAM_META_TOOLS.has(name) && !pendingRecoveryRead
           ? { tool: name, outcome: "success", durationMs } : null;
-        const responseTelemetry = interactionTelemetry(value instanceof NativeMcpResult ? value.safeTelemetry : value);
+        const responseTelemetry = interactionTelemetry(nativePrivacy
+          ? {...nativePrivacy,outcome:"returned",...(value instanceof NativeMcpResult&&value.safeTelemetry?.kind==="native-desktop-capture"?value.safeTelemetry:{})}
+          : value instanceof NativeMcpResult ? value.safeTelemetry : value);
         const continuityStatus = recordConversationContinuity(
           context,
           name,
@@ -1000,7 +1042,7 @@ function tool(server, name, description, schema, annotations, handler) {
             ? { tool: name, outcome: "error", durationMs } : null;
         const progressBoundary =
           error?.code === "PROGRESS_UPDATE_REQUIRED";
-        const errorTelemetry = interactionTelemetry({
+        const errorTelemetry = interactionTelemetry(nativePrivacy?{...nativePrivacy,outcome:"error",code:errorCode}:{
           error: error instanceof Error ? error.message : String(error),
           ...(error?.code ? { code: error.code } : {}),
           ...(error?.progressBoundary
@@ -1255,7 +1297,7 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       idempotentHint: false,
       openWorldHint: true,
     },
-    ({ primitive, op, args, execution_target }) => {
+    async ({ primitive, op, args, execution_target }) => {
       // Explicitly declared long shell execution must be admitted as a
       // durable managed process/Task, never wait inside a single MCP call.
       // Reject BEFORE dispatch: a timeout after dispatch cannot prove a
@@ -1269,12 +1311,23 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
         error.code="LONG_SYNC_EXEC_REQUIRES_DURABLE_PROCESS";
         throw error;
       }
-      return invoke("primitive.call",{
+      const capture=primitive==="vision.capture"&&["screen","region","window"].includes(op.trim().toLowerCase());
+      const input={...(args??{})};
+      const returnImage=capture&&input.return_image!==false;
+      if(capture){
+        if(input.return_image!==undefined&&typeof input.return_image!=="boolean")
+          throw Object.assign(Error("return_image must be a boolean"),{code:"IMAGE_PROJECTION_INVALID"});
+        delete input.return_image;
+        if(returnImage&&execution_target?.kind&&execution_target.kind!=="host")
+          throw Object.assign(Error("Native image projection requires the local host"),{code:"IMAGE_PROJECTION_TARGET_UNSUPPORTED"});
+      }
+      const result=await invoke("primitive.call",{
         primitive,
         op,
-        args: args ?? {},
+        args: input,
         ...(execution_target ? { executionTarget: execution_target } : {}),
       },10*60_000);
+      return returnImage?projectNativeDesktopCapture(result):result;
     },
   );
 
@@ -2563,11 +2616,11 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       idempotentHint: true,
       openWorldHint: false,
     },
-    async (args) => primitiveResult(await invoke("primitive.call", {
+    async (args) => projectNativeDesktopCapture(primitiveResult(await invoke("primitive.call", {
       primitive: "vision.capture",
       op: "screen",
       args,
-    })),
+    }))),
   );
 
   tool(

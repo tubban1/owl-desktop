@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {spawnSync} from "node:child_process";
-import {randomUUID} from "node:crypto";
+import {randomUUID,createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {githubMainCi} from "./lib/ota-ci.mjs";
 import {verifyStagedDirectory,resolveBundledNpm} from "./lib/version-sync.mjs";
@@ -191,6 +191,30 @@ function npmCommand(args,cwd,timeout=180000){
  const cli=resolveBundledNpm();if(!cli)throw Error("ROLL_NPM_UNAVAILABLE");
  return run(process.execPath,[cli,...args],{cwd,timeout});
 }
+// DEV releases must contain the native helper from the very same pinned
+// Runtime tree. Compilation is not consent: the user-controlled GUI mode
+// remains unchanged. Never replace an existing inconsistent component.
+function ensurePinnedWindowsGuiHelper(root){
+ const source=path.join(root,"windows-helper","OWLHelper.cs");
+ const dir=path.join(root,"windows-helper","bin");
+ const digest=file=>createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+ const valid=()=>{
+  try{
+   const binary=path.join(dir,"OWLHelper.exe"),manifest=path.join(dir,"component.json");
+   if(fs.lstatSync(dir).isSymbolicLink()||fs.lstatSync(binary).isSymbolicLink()||fs.lstatSync(manifest).isSymbolicLink())return false;
+   const receipt=JSON.parse(fs.readFileSync(manifest,"utf8").replace(/^\uFEFF/,""));
+   return receipt.component==="owl-windows-gui-helper"&&receipt.architecture==="win32-x64"&&receipt.sha256===digest(binary)&&receipt.sourceSha256===digest(source);
+  }catch{return false;}
+ };
+ if(valid())return;
+ if(fs.existsSync(dir))throw Error("ROLL_WINDOWS_GUI_HELPER_EXISTING_COMPONENT_INVALID");
+ const pending=path.join(root,"windows-helper",".ota-build-"+randomUUID());
+ try{
+  run("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(root,"scripts","windows","build-gui-helper.ps1"),"-Output",path.join(pending,"OWLHelper.exe")],{cwd:root,timeout:120000});
+  fs.renameSync(pending,dir);
+  if(!valid())throw Error("ROLL_WINDOWS_GUI_HELPER_INTEGRITY_FAILED");
+ }finally{fs.rmSync(pending,{recursive:true,force:true});}
+}
 function preparePinnedRuntime(desktopRoot){
  const contract=JSON.parse(fs.readFileSync(path.join(desktopRoot,"docs","contracts","OWL_RUNTIME_COMPONENT_V1.json"),"utf8"));
  const sha=contract.gitSha;
@@ -209,6 +233,7 @@ function preparePinnedRuntime(desktopRoot){
   npmCommand(["ci","--include=optional"],dest,450000);
   npmCommand(["run","build"],dest,240000);
  }
+ if(device==="windows")ensurePinnedWindowsGuiHelper(dest);
  if(!verify()||!fs.existsSync(path.join(dest,"dist","server.js")))throw Error("ROLL_RUNTIME_BUILD_NOT_VERIFIED");
  return dest;
 }
