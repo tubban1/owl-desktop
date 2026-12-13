@@ -196,7 +196,7 @@ jobs:
       - name: Version sync contract and dirty checkout safety
         run: npx vitest run tests/version-sync.test.mjs tests/activation-gate.test.mjs --maxWorkers=1
       - name: Verify digest-pinned guidance on platform checkout
-        run: npx vitest run tests/mcp-tool-surface.test.mjs tests/local-document-read.test.mjs --maxWorkers=1
+        run: npx vitest run tests/mcp-tool-surface.test.mjs tests/local-document-read.test.mjs tests/mcp-native-image.test.mjs tests/windows-gui-consent.test.mjs --maxWorkers=1
       - name: Check platform install and staged-source scripts
         run: |
           node --check scripts/lib/version-sync.mjs

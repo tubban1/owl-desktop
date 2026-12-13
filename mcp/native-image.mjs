@@ -20,7 +20,7 @@ function detectMime(bytes) {
 }
 
 /** Caller must use the authenticated OWL Runtime fs.stat/get policy primitive. */
-export async function readAuthorizedLocalImage(inputPath, authorize, maxBytes = MAX_NATIVE_IMAGE_BYTES) {
+export async function readAuthorizedLocalImageBytes(inputPath, authorize, maxBytes = MAX_NATIVE_IMAGE_BYTES) {
   if (typeof inputPath !== "string" || !inputPath) reject("An image path is required.", "IMAGE_PATH_INVALID");
   // Do not touch the local path before the Runtime authorizes it.
   const authorized = await authorize(inputPath);
@@ -45,11 +45,16 @@ export async function readAuthorizedLocalImage(inputPath, authorize, maxBytes = 
     const mimeType = detectMime(bytes);
     if (!mimeType) reject("Image must be PNG, JPEG, WebP or GIF (magic bytes checked).", "IMAGE_FORMAT_UNSUPPORTED");
     return {
-      data: bytes.toString("base64"),
+      data: bytes,
       mimeType, name: path.basename(canonical), bytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     };
   } finally {
     await fd.close();
   }
+}
+
+export async function readAuthorizedLocalImage(inputPath,authorize,maxBytes=MAX_NATIVE_IMAGE_BYTES){
+ const image=await readAuthorizedLocalImageBytes(inputPath,authorize,maxBytes);
+ return {...image,data:image.data.toString("base64")};
 }

@@ -6,6 +6,8 @@ import { describe, expect, it, afterEach } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startOwlMcpHttpServer } from "../mcp/http-server.mjs";
+import {createHash,randomBytes} from "node:crypto";
+import {PNG} from "pngjs";
 import { readAuthorizedLocalImage } from "../mcp/native-image.mjs";
 
 const cleanups=[];
@@ -38,8 +40,18 @@ describe("MCP native image transport",()=>{
     await expect(readAuthorizedLocalImage(file,async p=>({...await authorize(p),path:"/wrong"}))).rejects.toMatchObject({code:"IMAGE_PATH_CHANGED"});
     const invalid=path.join(dir,"spoof.png");await fs.writeFile(invalid,"NOT_IMAGE");
     await expect(readAuthorizedLocalImage(invalid,authorize)).rejects.toMatchObject({code:"IMAGE_FORMAT_UNSUPPORTED"});
-    const alias=path.join(dir,"alias.png");await fs.symlink(file,alias);
-    expect((await readAuthorizedLocalImage(alias,authorize)).mimeType).toBe("image/png");
+    if(process.platform==="win32"){
+      // Standard Windows users may create directory junctions without the
+      // privileged file-symlink capability; still exercise a canonical alias.
+      const target=path.join(dir,"target"),alias=path.join(dir,"alias-dir");
+      await fs.mkdir(target);await fs.copyFile(file,path.join(target,"one.png"));
+      await fs.symlink(target,alias,"junction");
+      expect((await readAuthorizedLocalImage(path.join(alias,"one.png"),authorize)).mimeType).toBe("image/png");
+      await fs.unlink(alias).catch(()=>fs.rmdir(alias));
+    }else{
+      const alias=path.join(dir,"alias.png");await fs.symlink(file,alias);
+      expect((await readAuthorizedLocalImage(alias,authorize)).mimeType).toBe("image/png");
+    }
   });
   it("emits actual ImageContent via Streamable HTTP without binary telemetry",async()=>{
     const {file,dir}=await files();const events=[];
@@ -55,7 +67,10 @@ describe("MCP native image transport",()=>{
       if(q.method==="primitive.call"&&p==="vision.capture"){
         captureCalls++;
         expect(q.params.args).not.toHaveProperty("return_image");
-        result={primitive:p,op:q.params.op,result:{path:q.params.args.path},verification:null};
+        const file=q.params.args.path,bytes=await fs.readFile(file);
+        const valid=!file.includes("unverified");
+        const sha256=createHash("sha256").update(bytes).digest("hex");
+        result={primitive:p,op:q.params.op,result:{path:file,captureVerified:valid,artifact:{path:file,sha256:file.includes("changed")?"0".repeat(64):sha256,bytes:bytes.length,mimeType:"image/png",pixelWidth:bytes.length>=33&&bytes[0]===137?bytes.readUInt32BE(16):1,pixelHeight:bytes.length>=33&&bytes[0]===137?bytes.readUInt32BE(20):1}},observation:{state:valid?"ready":"failed"},verification:{status:valid?"verified":"failed"}};
       }
       if(q.method==="primitive.call"&&p==="ui.query")result={result:{elements:[{name:privateText,value:privateText}]}};
       res.end(JSON.stringify({ok:true,apiVersion:"0.1",result}));
@@ -97,8 +112,28 @@ describe("MCP native image transport",()=>{
     const oversized=path.join(dir,"oversized.png");await fs.writeFile(oversized,Buffer.alloc(4*1024*1024+1));
     const failed=await client.callTool({name:"primitive_call",arguments:{primitive:"vision.capture",op:"screen",args:{path:oversized}}});
     expect(failed.isError).not.toBe(true);
-    expect(JSON.parse(failed.content[0].text).imageDelivery).toMatchObject({status:"failed",code:"IMAGE_TOO_LARGE",captureReturned:true});
-    expect(captureCalls).toBe(3);
+    expect(JSON.parse(failed.content[0].text).imageDelivery).toMatchObject({status:"failed",code:"IMAGE_FORMAT_UNSUPPORTED",captureReturned:true});
+    for(const [name,code] of [["changed.png","IMAGE_CAPTURE_DIGEST_MISMATCH"],["unverified.png","IMAGE_CAPTURE_UNVERIFIED"]]){
+      const target=path.join(dir,name);await fs.writeFile(target,png);
+      const check=await client.callTool({name:"primitive_call",arguments:{primitive:"vision.capture",op:"screen",args:{path:target}}});
+      expect(check.content.some(x=>x.type==="image")).toBe(false);
+      expect(JSON.parse(check.content[0].text).imageDelivery).toMatchObject({status:"failed",code});
+    }
+    const big=new PNG({width:1600,height:1200});
+    big.data=randomBytes(big.data.length);
+    const original=PNG.sync.write(big,{deflateLevel:0});
+    expect(original.length).toBeGreaterThan(4*1024*1024);
+    const largePath=path.join(dir,"large-valid.png");await fs.writeFile(largePath,original);
+    const scaled=await client.callTool({name:"primitive_call",arguments:{primitive:"vision.capture",op:"screen",args:{path:largePath}}});
+    const delivery=JSON.parse(scaled.content[0].text).imageDelivery;
+    expect(delivery.status).toBe("delivered");expect(delivery.scaled).toBe(true);
+    expect(delivery.sourcePixelWidth).toBe(1600);expect(delivery.sourcePixelHeight).toBe(1200);
+    const preview=Buffer.from(scaled.content.find(x=>x.type==="image").data,"base64");
+    expect(preview.length).toBeLessThanOrEqual(4*1024*1024);
+    expect(PNG.sync.read(preview).width).toBe(delivery.pixelWidth);
+    expect(delivery.sourceSha256).toBe(createHash("sha256").update(original).digest("hex"));
+    expect((await fs.readFile(largePath)).equals(original)).toBe(true);
+    expect(captureCalls).toBe(6);
     const query=await client.callTool({name:"primitive_call",arguments:{primitive:"ui.query",op:"find",args:{query:privateText}}});
     expect(query.content[0].text).toContain(privateText);
     const telemetry=JSON.stringify(events);

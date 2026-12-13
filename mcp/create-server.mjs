@@ -1,3 +1,4 @@
+import {projectVerifiedCapture} from "./native-capture-image.mjs";
 import { safeMcpErrorCode } from "./tool-error-code.mjs";
 import { diagnoseTaskContinuity } from "../shared/task-continuity.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -174,8 +175,12 @@ async function projectNativeDesktopCapture(envelope) {
   const safe={kind:"native-desktop-capture",captureReturned:true,delivery:"not-delivered"};
   let image;
   try {
+    if(envelope?.verification?.status!=="verified"||envelope?.observation?.state!=="ready"||
+       captured?.captureVerified!==true||captured?.artifact?.path!==imagePath||
+       !/^[a-f0-9]{64}$/.test(captured?.artifact?.sha256??""))
+      throw Object.assign(Error("Runtime capture artifact has not been independently verified"),{code:"IMAGE_CAPTURE_UNVERIFIED"});
     if(typeof imagePath!=="string"||!imagePath)throw Object.assign(Error("Capture returned no file path"),{code:"IMAGE_CAPTURE_PATH_MISSING"});
-    image=await readAuthorizedLocalImage(imagePath,async requestedPath=>
+    image=await projectVerifiedCapture(captured.artifact,async requestedPath=>
       primitiveResult(await invoke("primitive.call",{
         primitive:"fs.stat",op:"get",args:{path:requestedPath},
       })));
@@ -186,7 +191,7 @@ async function projectNativeDesktopCapture(envelope) {
         recovery:"Do not repeat the capture automatically. Inspect its existing file using read_image; if oversized, request a smaller authorized region."},
     })}],{...safe,code});
   }
-  const metadata={mimeType:image.mimeType,bytes:image.bytes,sha256:image.sha256};
+  const {data:_,...metadata}=image;
   return new NativeMcpResult([
     {type:"text",text:JSON.stringify({...envelope,imageDelivery:{status:"delivered",...metadata}})},
     {type:"image",data:image.data,mimeType:image.mimeType},
@@ -2616,11 +2621,11 @@ export function createOwlMcpServer({fileDelivery=null,userChromeBridge=null,mail
       idempotentHint: true,
       openWorldHint: false,
     },
-    async (args) => projectNativeDesktopCapture(primitiveResult(await invoke("primitive.call", {
+    async (args) => projectNativeDesktopCapture(await invoke("primitive.call", {
       primitive: "vision.capture",
       op: "screen",
       args,
-    }))),
+    })),
   );
 
   tool(
