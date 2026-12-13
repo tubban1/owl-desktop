@@ -52,7 +52,7 @@ export function windowsGuiConsentCopy(mode) {
   const details={
     off:"Disable Windows UI inspection and all native GUI input.",
     inspect:"Permit window information, UI tree and screenshots. Do not allow clicks or text changes.",
-    semantic:"Permit Windows UI Automation Invoke/Toggle/Select and edit ValuePattern, without native pointer/keyboard takeover. Some controls may refuse these background actions.",
+    semantic:"Permit UI Automation Invoke/Toggle/Select and ValuePattern on the current foreground window. Other windows may activate as an application side effect; background targets require Foreground permission. No physical mouse or keyboard takeover in Semantic mode.",
     foreground:"Permit everything in Semantic plus SendInput keyboard and physical mouse movement when UI Automation cannot act. This may steal focus and interfere with your current task. Never overrides UAC/secure desktop.",
   };
   return {title:"OWL Windows desktop control",message:"Change Windows native GUI mode to "+mode+"?",detail:details[mode]+" The permission is local to this device. The managed Runtime must restart before it becomes active."};
