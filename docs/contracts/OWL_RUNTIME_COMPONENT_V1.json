@@ -2,7 +2,7 @@
   "contractVersion": 1,
   "component": "owl-runtime",
   "repository": "tubban1/owl-runtime",
-  "gitSha": "d6f6ca1edb06c3cc2a5a17106d3c79ab3983a490",
+  "gitSha": "6bd0a0d320af53c261e67448b03f9af75a4695b2",
   "runtimeVersion": "1.0.0-rc.4",
   "apiVersion": "0.1",
   "releaseLine": "OWL LAB 1.x"
